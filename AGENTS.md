@@ -355,12 +355,30 @@ ordering, and hide/unhide controls. It used to be a dialog behind the top-right
 menu. The tutorial points at the left-menu row (the heading menu on a phone).
 
 The top-right menu has one **Create**, which opens a chooser for an automation,
-a scene, a room group or a virtual accessory (`lib/create-options.ts`). It
+a scene, a room group, a collection or a virtual accessory
+(`lib/create-options.ts`). It
 replaced separate Create Scene, Add Room Group and Add Accessory items there
 and in the left menu's right-click menus, which now hold only what is about the
 row clicked: Share, Pin, Analytics, Background, Hide, and Remove for a home.
 **Show Hidden Items lives in the top-right menu only**; it is no longer copied
 into the home, room, room heading, tile and group tile menus.
+
+A tile's right-click menu is headed by the tile's name and where it is, then
+lists actions. The readout of raw characteristic values that used to open it
+shows only with **Developer Mode** on, which reaches the tiles through
+`contexts/DeveloperModeContext.tsx` (off by default, so a share link or the MQTT
+browser gets the plain menu).
+
+The left menu has **no "Collections" heading until the account has a
+collection**; the first is made from Create (`CollectionList`'s `showWhenEmpty`
+keeps the heading up for the tour's step). **Settings → Display** leads with
+Text size, Compact view and Tab bar and folds the rest under "More display
+options", which opens itself when a save inside it fails.
+
+A relay that is connected but has no homes gets its own page ("Your relay has
+no homes yet", with Check again and Set up a different way). Do not gate an
+empty state on `filteredRooms.length === 0` for a whole-home page: the
+home-level section is always in that list, so it is never empty there.
 
 Visibility remains stored as hidden lists, so missing means shown:
 
