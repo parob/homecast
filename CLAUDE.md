@@ -303,6 +303,10 @@ for silent handshakes, reconnects, explicit closes and late callbacks.
 | `app-web/src/components/settings/HomeDetailView.tsx` | One home's settings, on **one page**: live-home poll, the overview (its Connection card carries Reliability), every section stacked, Remove from Cloud Relay last |
 | `app-web/src/components/settings/home/` | The per-home sections (overview, notifications, cameras, MQTT, cloud-relay removal) |
 | `app-web/src/lib/home-settings-sections.ts` | Pure catalog + gate + order for a home's sections (unit-tested) |
+| `app-web/src/components/home-members/` | A home's members list (`HomeMembers`) and its data hook (`useHomeMembers`) — the same component in Settings → Homes → *home* and in the Share dialog |
+| `app-web/src/lib/home-members.ts` | Pure member rows + the one-line summary on the homes list (unit-tested) |
+| `app-web/src/lib/create-options.ts` | Pure catalog for the top-right menu's Create chooser (unit-tested) |
+| `app-web/src/lib/setup-options.ts` | The welcome screen's question: answers, wording and order for every account variant (pure, unit-tested). Read by both `OnboardingOverlay` and the empty dashboard's `SetupState` |
 | `app-web/src/lib/marketing-routes.ts` | Which paths are the website, not the app — pure, unit-tested (collapsed to the dashboard inside the native shell) |
 | `app-web/src/lib/swipe.ts` | Left-menu swipe decisions — axis lock, travel/flick thresholds, what yields to a scroller (pure, unit-tested) |
 | `app-web/src/hooks/useDrawerSwipe.ts` | The listeners: `useEdgeSwipeOpen` (edge → open, scoped to its dialog) and `useSwipeToClose` (wired into every `side="left"` sheet) |
@@ -344,9 +348,19 @@ to its Show in selector; it never rewrites HomeKit targets.
 Status is a wrapping row of readings beneath the heading, with tap/hover details
 and the existing Analytics gate. Whether it shows is an **app-wide** Display
 setting (`showHomeStatus`, per device like the other display prefs), not a
-per-home one. Automations is reached through the top-right
-menu and opens a dialog with both engines, ordering, and hide/unhide controls.
-The tutorial points at that menu rather than expanding an automation grid.
+per-home one. Automations is a **page of the home**: a row in the left menu
+under "All Rooms", and an entry in the phone's heading dropdown and the iOS
+title menu beside the rooms (`?view=automations`). It holds both engines,
+ordering, and hide/unhide controls. It used to be a dialog behind the top-right
+menu. The tutorial points at the left-menu row (the heading menu on a phone).
+
+The top-right menu has one **Create**, which opens a chooser for an automation,
+a scene, a room group or a virtual accessory (`lib/create-options.ts`). It
+replaced separate Create Scene, Add Room Group and Add Accessory items there
+and in the left menu's right-click menus, which now hold only what is about the
+row clicked: Share, Pin, Analytics, Background, Hide, and Remove for a home.
+**Show Hidden Items lives in the top-right menu only**; it is no longer copied
+into the home, room, room heading, tile and group tile menus.
 
 Visibility remains stored as hidden lists, so missing means shown:
 
@@ -457,9 +471,11 @@ puts `pointer-events: none` on the body — which kills the drag the press just
 started. There is no delay that separates them, so every trigger is gated on
 `!touchMode`. The actions that lived only there moved to the tile's expanded
 panel (`ExpandedActionBar`): Analytics, Price & Deals, Edit, Share, **Pin**, and
-**Delete** for a virtual accessory. Sidebar rows keep no menu on touch and their
-extra actions (Share, Analytics, Set Background, Create Virtual Accessory) have
-no touch route — a deliberate trade. `SharedAccessoryView` is the one exception
+**Delete** for a virtual accessory. Sidebar rows keep no menu on touch. Share,
+Analytics and Background for the page you are on are in the top-right menu, and
+so is Create (which is how a virtual accessory is made on touch); only acting on
+a row *other* than the current page has no touch route — a deliberate trade.
+`SharedAccessoryView` is the one exception
 and keeps its menu: no DndContext, no edit mode, nowhere else for its actions.
 
 ### The lift
