@@ -859,9 +859,82 @@ it from ever being captured.
 The per-home gate is `isCloudManagedHome(home, accountType)` (`lib/camera-snapshot.ts`):
 `home.isCloudManaged` — which the cloud sets **only on membership rows**, so the managed
 relay's own account (which *owns* those homes) is recognised by its `accountType` instead.
-A `cloud` plan is deliberately not enough: a plan holder can run a self-hosted relay beside
-the managed one. The Cameras settings page is offered for these homes and no others; the
-cloud refuses camera requests and the `camerasEnabled` toggle for every other home.
+The plan is deliberately not consulted: Standard covers a relay on your own Mac as well as
+the cloud relay, so paying says nothing about which one a home is on. The Cameras settings
+page is offered for these homes and no others; the cloud refuses camera requests and the
+`camerasEnabled` toggle for every other home.
+
+## Plans
+
+Three versions, and only one of them is paid:
+
+| Version | Account | Relay | Limits |
+|---------|---------|-------|--------|
+| **Community** | none | your own Mac, local network only | none |
+| **Basic** (`accountType: 'free'`) | Homecast Cloud | your own Mac | 10 accessories, ad-supported |
+| **Standard** (`'standard'`) | Homecast Cloud | your own Mac **or** the cloud relay | none |
+
+There used to be a second paid plan, Cloud, and it was the only one with the cloud relay.
+It was merged into Standard. Accounts that bought it still report `accountType: 'cloud'`
+until their row is rewritten, so **`cloud` and `standard` mean the same thing** — use
+`isPaidPlan()` (`app-web/src/lib/plan.ts`; `homecast/plans.py` on the server) and never
+branch on which of the two it is.
+
+**The plan does not say whose relay a home is on.** That used to be read off
+`accountType === 'cloud'`; it now comes from the home (`isCloudManaged`, the server's
+serving `kind`) and, as the fallback that survives Local Mode and a cloud outage, from the
+account's cloud-relay enrolments (`app-web/src/lib/cloud-relay-homes.ts`).
+
+Capacity on the cloud relays gates **adding a home**, never checkout: someone can always
+buy Standard and run their own Mac. The web price is one Stripe price in two currencies
+(£7.99 in the UK, $9.99 elsewhere; `app-web/src/lib/pricing.ts` must match it); the
+App Store sells `cloud.homecast.app.standard.monthly` and the server reads the retired
+`…cloud.monthly` product as Standard too.
+
+## The home page is the app
+
+The hero on `homecast.cloud` is not a picture of the dashboard. It is the dashboard:
+`app-web/src/pages/Index.tsx` frames `/demo`, where the real app runs with the real Agent panel open,
+on a made-up home. A visitor can press anything.
+
+**Demo mode is decided before the app starts, and cannot be half on.** An inline script at
+the top of `index.html` acts only at `/demo`: it replaces `localStorage` and
+`sessionStorage` with in-memory ones (so a signed-in visitor's real token and cache on the
+same origin are never read or written), switches analytics off, and writes a content
+policy limiting the page to its own origin. `isDemo` (`app-web/src/demo/mode.ts`) is true only if
+the path is `/demo` **and** that storage took; otherwise the route is a 404. Do not test
+`isDemo` loosely or set the flag anywhere else.
+
+Nothing leaves the page. Three seams answer what the app would have sent:
+
+| Seam | Answers | From |
+|------|---------|------|
+| `demoLink`, first in the Apollo chain | every GraphQL operation | `app-web/src/demo/backend.ts` |
+| `DemoWebSocket`, chosen in `app-web/src/server/websocket.ts` | relay requests and broadcasts | `app-web/src/demo/backend.ts` |
+| `installDemoFetch` (`app-web/src/demo/fetch.ts`) | the few direct `fetch` calls (Agent settings, uploads, reports) | the sandbox, or a plain refusal |
+
+The sandbox is **stateful**: a collection, scene, automation, share link or virtual
+accessory a visitor makes is there on the next read. Whatever needs a real account behind
+it (a password, a payment, deleting the account) answers `DEMO_ONLY`, a sentence saying
+this is a demo, so nothing appears to have failed.
+
+**A new GraphQL operation must be answered on the demo.** `app-web/src/demo/__tests__/coverage.test.ts`
+reads `app-web/src/lib/graphql/queries.ts` and `mutations.ts` and fails for any operation that has no
+answer, or whose answer lacks a field the document selects, unless it is listed there as
+unreachable with a reason. An answer read through a fragment needs its `__typename`, or
+Apollo drops the fragment's fields.
+
+**Agent on the demo reads nobody's words.** There is no model behind it. The panel takes an
+optional `demo` source (`components/agent/demo.ts` in homecast-cloud) in place of the
+server: a fixed list of requests, each a button that sends an **id**, answered by
+`app-web/src/demo/agent.ts` from the sandbox in the server's own message shapes. The message box is
+replaced by a link to sign up. Keep it that way: mapping typed text to a scripted answer
+would be exactly the word matching the workspace rules forbid.
+
+The frame (`app-web/src/components/marketing/home/RealApp.tsx`) lays the app out at 1280 wide so Agent
+has its docked column, scales it down only when the window is narrower, and keeps it out
+of sight until it has stopped moving. One frame serves both shapes: the Desktop / Mobile
+switch only changes the room the app is given.
 
 ## Cloud Features (`@homecast/cloud`)
 
