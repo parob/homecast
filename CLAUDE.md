@@ -411,6 +411,11 @@ instead is stored per home.
 from the layout it captured, so two writes in one tick clobber each other: the
 editor saves icon and placement in **one** write.
 
+**Scene copy is counts and names; explanations are behind ⓘ** — the rule
+Settings follows (`InfoButton`, `settings/kit.tsx`). A details sheet's "what
+it does" is an ⓘ beside its title; a catalogue row is a count ("5 lights"),
+or what the home would need ("Needs a thermostat").
+
 **Add a scene** is one sheet, opened by the plus on the Scenes heading, the
 Create chooser's Scene, and the tile an empty Scenes shelf leaves behind. It
 offers New scene, *From how the home is now* (`snapshotActions`: what is on,
@@ -515,29 +520,34 @@ screen), never while the tour runs (it points at rows in the menu).
 
 ### Agent's window, docked
 
-Where the window has room, Agent is a column beside the page. That column
-**starts under the header's buttons and is joined to the Agent button by a
-tab**; the buttons do not move when it opens (`rightInset` is only used under
-the iOS native bar now, where the old top-aligned column remains).
+Where the window has room, Agent is a column beside the page. The column
+**starts under the header's buttons**, which do not move when it opens
+(`rightInset` is only used under the iOS native bar now, where the old
+top-aligned column remains), and the page narrows to make room for it.
 
-Three things make the button, the tab and the window read as one piece of
-glass, and each was a visible seam until it was done:
+**The window in the column is the ⋯ menu's material, and opens like the menu**
+(`.agent-window` in `index.css`, beside `.menu-native`). It shares the menu's
+fill, glass, rim, shadow and continuous corners, light and dark, and its
+reduced-motion and reduced-transparency fallbacks — but none of the menu's
+layout (250px, padding, 17pt type). It plays the menu's own keyframes,
+`mn-open` and `mn-close`, growing out of the Agent button: the dashboard
+measures the button against the column (`agentMorph`) and hands over
+`--mn-sx0`/`--mn-sy0`/`--mn-r0x`/`--mn-r0y` and an origin chosen so the first
+frame's outline *is* the button. The close is played on the window itself,
+kept for its 260ms (`agentClosing`) before the column lets go of its width.
 
-- The tab is drawn **inside the Agent column**, after the window, so it is the
-  same material in the same layer. It is placed by measurement (`agentTabBox`),
-  because the header and the page are laid out separately.
-- The header capsule's own glass moves onto a layer of its own while attached
-  (`.agent-capsule-glass`) and is **masked away over the Agent button**, cut to
-  the tab's rounded top. Otherwise the button is the window's glass laid over
-  the capsule's and comes out darker.
+- The window element is **always in the tree** — `display: contents` while
+  closed or drawn as a phone's sheet — so the Agent host is never remounted;
+  it holds the conversation and asks whether Agent exists.
+- `AgentHost` is told `glass={!agentDocked}`: docked, the page draws the glass.
 - The column is lifted to `z-[10000]` while attached, level with the page's top
-  scrim and after it in the document. Under that scrim the window's top was
-  blurred and washed a second time, and the tab, which reaches up through it,
-  could not match.
+  scrim and after it in the document, or the window's top is washed twice.
 
-A pseudo-element of a `backdrop-filter` element cannot blur what is behind it
-(its parent is the backdrop root), which is why the tab's two concave corners
-are elements of their own.
+Until 2026-12-02 the window was joined to the button by a tab drawn as one
+clipped piece of glass, with a slot masked out of the header capsule
+(`agentGlassPath`, `.agent-capsule-glass`). Asked for the menu's look and
+motion instead, the tab and the slot went. `agentGlassPath` is still in
+`lib/agent-launch.ts` with its tests, unused.
 
 **Opening Agent does not resize the tiles.** The tile grid fills whatever width
 it has (`repeat(auto-fill, minmax(180px, 1fr))`), so a column of arbitrary
@@ -551,7 +561,7 @@ the column falls back to the fixed widths (`agentPaneIsRoomy` picks which).
 |------|---------|
 | `app-web/src/lib/left-menu-preference.ts` | The per-device hide preference and when it applies (pure, unit-tested) |
 | `app-web/src/lib/agent-launch.ts` | Agent's column widths: `agentColumnWidthFor`, `agentPaneIsRoomy` (pure, unit-tested) |
-| `app-web/src/index.css` | `.agent-tab`, `.agent-tab-fillet`, `.agent-capsule-glass` |
+| `app-web/src/index.css` | `.agent-window` — the menu's material and keyframes, for Agent's window |
 
 Visibility remains stored as hidden lists, so missing means shown:
 
@@ -811,6 +821,12 @@ anchor (`data-settings-group`) — search and links between pages scroll to it.
 group's `description` and a row's `info` render as a small info button beside
 the title (`InfoButton` in the kit). What stays visible under a row is a few
 words at most, or a value that changes — a status, a count, the chosen option.
+The same rule now holds outside Settings — scenes, the Share dialog, people,
+automations and the editor, Analytics, onboarding — with the same
+`InfoButton`. It reads the z-index of the dialog it opens in and sits one above
+it (`levelAbove`, measured on pointer-down because Radix copies the level onto
+its positioning wrapper once); popovers are at 10020 and every dialog but
+Settings' at 10050 or higher, so before that it opened unseen in any dialog.
 Use `subtitle` on a page header for a fact about the thing the page is about
 ("Room in County Hall · 14 accessories"). Phones show a group's ⓘ but not a
 page's, so anything a person must be able to find on a phone (Agent's "always
