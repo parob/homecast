@@ -131,9 +131,15 @@ Mac app connects as MQTT client to user-configured broker(s). Per-home, stored i
 
 Managed broker at `mqtt.homecast.cloud` (EMQX on GCE). Per-home `mqtt_enabled` toggle. Auth via API access token as MQTT password (username blank). Custom brokers stored in DB via GraphQL.
 
-MQTT Browser at `mqtt.homecast.cloud` — real-time topic viewer with a master–detail split: a home → room → group → accessory tree on the left (group members nest under an always-available chevron, independent of selection), and an inspector for the selected topic — the real Dashboard `AccessoryWidget` (via `mqtt-browser/widget-adapter.ts`, which builds a synthetic HomeKitAccessory from the flat MQTT payload) plus a live JSON editor. The inspector is a sticky right pane on desktop (hidden when nothing is selected; ✕/Esc deselects) and a bottom drawer on mobile. Auto-connects via cross-subdomain cookie.
+MQTT Browser at `mqtt.homecast.cloud` — real-time topic viewer, laid out as one frame: a top bar (filter, connection menu, Connection details), a topic table, an inspector, and a status bar along the bottom with the broker, client id, message count, rate and uptime.
 
-**Dev mode:** append `?mock=1` (e.g. `http://localhost:8081/mqtt?mock=1`) to seed realistic fake topics (light/fan/thermostat/lock/sensor/group across two homes) — no broker, login, or relay needed. Publishes mutate local state so controls are interactive offline.
+- **The table** is a home → room → group → accessory tree on one grid, so Topic, State, Updates and Last line up down every row. Hierarchy is indentation and icons — there are no type badges. **Every home the account has gets a header**, whether or not it has published: its status there (relay standing, or "MQTT off") is the way into its details. Group members nest under an always-available chevron, independent of selection.
+- **The inspector always shows something**: the selected topic, a home, or — with neither — this browser's *session* (connection facts, the homes it covers, and everything published from here). A topic's inspector is the real Dashboard `AccessoryWidget` (via `mqtt-browser/widget-adapter.ts`, which builds a synthetic HomeKitAccessory from the flat MQTT payload), a live JSON editor that publishes to `/set`, and what was published to that topic. It is a fixed right pane on desktop (✕/Esc returns to the session) and a bottom drawer on mobile, where the session opens from the connection menu or the status bar.
+- **Search looks inside groups and opens what it finds.** A group is a match when one of its members is; while a search is on, every header found is open (and still folds), and clearing it puts the tree back as it was left.
+
+Auto-connects via cross-subdomain cookie.
+
+**Dev mode:** append `?mock=1` (e.g. `http://localhost:8081/mqtt?mock=1`) to seed realistic fake topics (light/fan/thermostat/lock/sensor/group across two homes, a roomless accessory, and a third home with MQTT off) — no broker, login, or relay needed. Publishes mutate local state so controls are interactive offline.
 
 ### Cloud publish/control behavior (non-obvious)
 
@@ -302,9 +308,12 @@ for silent handshakes, reconnects, explicit closes and late callbacks.
 | `app-web/src/components/layout/LocalModeBadge.tsx` | The "Local Mode" badge (left of the search icon) |
 | `app-web/src/pages/MQTTBrowser.tsx` | MQTT browser page (`/mqtt` and `mqtt.homecast.cloud`; `?mock=1` dev mode) |
 | `app-web/src/pages/mqtt-browser/widget-adapter.ts` | MQTT payload ↔ synthetic HomeKitAccessory (drives the real widgets in the browser) |
-| `app-web/src/pages/mqtt-browser/topic-tree.ts` | Pure home/room/group tree builder + slug→topic resolution (unit-tested) |
-| `app-web/src/pages/mqtt-browser/TreePane.tsx` | MQTT browser tree pane (home/room/group sections, `TreeRow.tsx` rows) |
-| `app-web/src/pages/mqtt-browser/InspectorPanel.tsx` | Selected-topic inspector (widget + publish editor; pane/sheet variants) |
+| `app-web/src/pages/mqtt-browser/topic-tree.ts` | Pure tree builder, home headers, search (`filterTopics`, `expandAll`) + slug→topic resolution (unit-tested) |
+| `app-web/src/pages/mqtt-browser/TreePane.tsx` | The topic table: home/room/group headers and `TreeRow.tsx` rows on one shared grid (`ROW_GRID`) |
+| `app-web/src/pages/mqtt-browser/InspectorPanel.tsx` | Selected-topic inspector (widget, publish editor, publishes to this topic; pane/sheet variants) |
+| `app-web/src/pages/mqtt-browser/SessionPanel.tsx` | What the inspector shows with nothing selected: connection, homes, the full publish log |
+| `app-web/src/pages/mqtt-browser/HomePanel.tsx` | A home in the inspector: MQTT on/off, relay standing, topic and room counts |
+| `app-web/src/pages/mqtt-browser/StatusBar.tsx` | Bottom bar: broker, client id, messages, rate, uptime |
 | `app-web/src/components/settings/HomeDetailView.tsx` | One home's settings, on **one page**: live-home poll, the overview (its Connection card carries Reliability), every section stacked, Remove from Cloud Relay last |
 | `app-web/src/components/settings/home/` | The per-home sections (overview, notifications, cameras, MQTT, cloud-relay removal) |
 | `app-web/src/lib/home-settings-sections.ts` | Pure catalog + gate + order for a home's sections (unit-tested) |
