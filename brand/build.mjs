@@ -287,6 +287,55 @@ for (const [dpi, k] of Object.entries(DPI)) {
     await png(markSvg({ color: '#fff', viewBox: TIGHT }), stat));
 }
 
+// Themed-icon layer (Android 13+). Its header has always said it was generated
+// from here, but nothing wrote it, so the 2026-12 redraw shipped every other
+// surface and left this one on the previous mark. It is vector, not raster: the
+// group scales the glyph's tight square into the adaptive icon's 72/108 safe
+// zone and centres it, the same box every glyph-only raster above is cut from.
+{
+  const [tx, ty, side] = TIGHT.split(' ').map(Number);
+  const px = tx + side / 2, py = ty + side / 2;
+  const k = (VB * 72) / 108 / side;
+  const stroke = (d) => `        <path
+            android:pathData="${d}"
+            android:strokeColor="#000000"
+            android:strokeWidth="${P.SW}"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />`;
+  const dot = `M${D(P.DX - P.DR)} ${D(P.DY)} a${D(P.DR)} ${D(P.DR)} 0 1 0 ${D(2 * P.DR)} 0`
+    + ` a${D(P.DR)} ${D(P.DR)} 0 1 0 ${D(-2 * P.DR)} 0 Z`;
+  const xml = `<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Monochrome layer for Android 13+ themed icons. Without it the launcher falls
+    back to showing the full-colour icon when the user turns themed icons on.
+
+    The group scales the mark into the adaptive icon's 72/108 safe zone; drawing
+    it at full viewport size would get the edges clipped by the launcher's mask.
+
+    Generated from brand/params.json — do not hand-edit; run \`cd brand && npm run build\`.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="${VB}"
+    android:viewportHeight="${VB}">
+    <group
+        android:pivotX="${D(px)}"
+        android:pivotY="${D(py)}"
+        android:scaleX="${Math.round(k * 1e5) / 1e5}"
+        android:scaleY="${Math.round(k * 1e5) / 1e5}"
+        android:translateX="${D(VB / 2 - px)}"
+        android:translateY="${D(VB / 2 - py)}">
+${[HOUSE, ...WAVES].map(stroke).join('\n')}
+        <path
+            android:pathData="${dot}"
+            android:fillColor="#000000" />
+    </group>
+</vector>
+`;
+  await out(join(RES, 'drawable/ic_launcher_monochrome.xml'), Buffer.from(xml));
+}
+
 // Tauri's iOS project (unused by our pipeline, but kept consistent so it can't drift).
 const TIOS = join(TAURI, 'gen/apple/Assets.xcassets/AppIcon.appiconset');
 for (const [name, size] of [
