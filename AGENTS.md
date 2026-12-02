@@ -593,8 +593,9 @@ Three seams answer what the dashboard asks:
 | `useSharedWebSocket`, run by the page | the share's real socket (`/ws/shared`) | the server; forwarded as broadcasts |
 
 **Only the public share operations reach the server** — `publicEntity`,
-`publicEntityAccessories`, the two `publicEntitySet…` mutations and the two public
-history queries — and they carry the hash and passcode, never a token. Everything else is
+`publicEntityAccessories`, the two `publicEntitySet…` mutations, the two public
+history queries and the two public automation queries — and they carry the hash and
+passcode, never a token. Everything else is
 answered from the share or refused with `SHARE_ONLY`; a layout or setting the dashboard
 writes is kept for the visit and never sent. `share/__tests__/backend.test.ts` holds
 `PUBLIC_OPERATIONS` to exactly the documents that select only `publicEntity…` fields, so
@@ -621,7 +622,8 @@ silently dropped.
 | Not offered | Switched off in |
 |---|---|
 | Search, the ⋯ menu, Settings, Agent | `Dashboard.tsx` — the capsule renders `ShareHeaderLabel` instead |
-| Automations | `Dashboard.tsx` — the row, the menu item and `?view=automations` |
+| Automations, on anything narrower than a whole home | `Dashboard.tsx` — `automationsOffered` gates the row, the menu item and `?view=automations` |
+| Creating, editing, switching or arranging an automation | `AutomationsSection`'s `readOnly` (passed down to the card and the detail dialog) |
 | Scenes and the whole-home shortcuts | `household.ts` — added to the home layout's `hiddenSummarySections`, the way an owner hides them |
 | Every right-click menu | `components/ui/context-menu.tsx` — the trigger is disabled, so a menu added later is covered too |
 | Reordering and Edit Layout | `Dashboard.tsx` — the drag sensors are an empty set and the background hold is off |
@@ -633,8 +635,26 @@ Scenes are not a styling choice: the server does not send them on a share, and r
 one through a link would be a new permission. Adding them is a homecast-cloud change and
 a decision about what "control" covers.
 
-A link to one place (`shareIsOnePlace`: at most one room) has no left menu and no
-switcher on its name, and a room heading that only repeats the page's name is dropped.
+### Automations, on a link to a whole home
+
+A link to a whole home has the home's Automations page, read-only; a narrower link has
+none, because an automation reaches across every room and a room has no honest subset of
+them. The share answers the page's own `GetAutomations` and `HcAutomations` from
+`publicEntityAutomations` and `publicEntityHcAutomations` (homecast-cloud), so the section,
+its cards and the Apple Home detail dialog are the app's.
+
+**The server decides what a link is sent of an automation, not the page.** An Apple Home
+automation's location trigger arrives without its latitude, longitude and radius — a link
+is anonymous and forwardable, and must not say where the home is. A Homecast automation
+arrives as its card only: name, on or off, and each trigger and action as its id and type
+(`shared_hc_automation` in `api.py`). A webhook trigger's id is enough to fire it and HTTP
+nodes carry URLs, headers and bodies, so none of that leaves; which is also why a Homecast
+automation's card does not open on a link. Do not widen either answer to make a richer
+page — add a field to the reduction and say why it is safe.
+
+A link to one place (`shareIsOnePlace`: at most one room, and not a whole home — a home
+always has its Automations page to go to) has no left menu and no switcher on its name,
+and a room heading that only repeats the page's name is dropped.
 
 ### Rules that are load-bearing
 
