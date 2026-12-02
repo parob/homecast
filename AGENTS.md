@@ -380,6 +380,58 @@ no homes yet", with Check again and Set up a different way). Do not gate an
 empty state on `filteredRooms.length === 0` for a whole-home page: the
 home-level section is always in that list, so it is never empty there.
 
+### The left menu can be hidden, on a desktop
+
+A ☰ at the top of the menu hides it completely and the same ☰ at the left of
+the header brings it back. The choice is **per device** (`localStorage`, via
+`lib/left-menu-preference.ts`), not synced. While it is hidden the page's name
+is the home and room switcher, the way it is on a phone (`showWebHomeMenu`).
+
+`leftMenuIsHidden` decides whether the preference applies, and the rule is
+"only where there is a way back": never on a phone-width screen (the menu is a
+drawer there), never under the iOS native bar (the header button is not on
+screen), never while the tour runs (it points at rows in the menu).
+
+### Agent's window, docked
+
+Where the window has room, Agent is a column beside the page. That column
+**starts under the header's buttons and is joined to the Agent button by a
+tab**; the buttons do not move when it opens (`rightInset` is only used under
+the iOS native bar now, where the old top-aligned column remains).
+
+Three things make the button, the tab and the window read as one piece of
+glass, and each was a visible seam until it was done:
+
+- The tab is drawn **inside the Agent column**, after the window, so it is the
+  same material in the same layer. It is placed by measurement (`agentTabBox`),
+  because the header and the page are laid out separately.
+- The header capsule's own glass moves onto a layer of its own while attached
+  (`.agent-capsule-glass`) and is **masked away over the Agent button**, cut to
+  the tab's rounded top. Otherwise the button is the window's glass laid over
+  the capsule's and comes out darker.
+- The column is lifted to `z-[10000]` while attached, level with the page's top
+  scrim and after it in the document. Under that scrim the window's top was
+  blurred and washed a second time, and the tab, which reaches up through it,
+  could not match.
+
+A pseudo-element of a `backdrop-filter` element cannot blur what is behind it
+(its parent is the backdrop root), which is why the tab's two concave corners
+are elements of their own.
+
+**Opening Agent does not resize the tiles.** The tile grid fills whatever width
+it has (`repeat(auto-fill, minmax(180px, 1fr))`), so a column of arbitrary
+width beside it changes how many fit and stretches the rest. `openAgent`
+measures the grid first and `agentColumnWidthFor` sizes the column to **whole
+tile-columns**, which leaves every remaining tile the width it was. Every way
+of opening Agent must go through `openAgent`, or there is nothing measured and
+the column falls back to the fixed widths (`agentPaneIsRoomy` picks which).
+
+| File | Purpose |
+|------|---------|
+| `app-web/src/lib/left-menu-preference.ts` | The per-device hide preference and when it applies (pure, unit-tested) |
+| `app-web/src/lib/agent-launch.ts` | Agent's column widths: `agentColumnWidthFor`, `agentPaneIsRoomy` (pure, unit-tested) |
+| `app-web/src/index.css` | `.agent-tab`, `.agent-tab-fillet`, `.agent-capsule-glass` |
+
 Visibility remains stored as hidden lists, so missing means shown:
 
 | Flag | Hides |
