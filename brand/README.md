@@ -75,7 +75,7 @@ enlarges the glyph to 82% and pulls the corner radius in for those frames only.
 | Repo | Targets |
 |------|---------|
 | `homecast/app-ios-macos` | AppIcon (iOS + macOS), LaunchIcon, both menu-bar template sets |
-| `homecast/app-android-windows-linux` | Tauri desktop icons (`.icns`, `.ico`, PNGs), Android launcher + adaptive foreground + status-bar icons, Tauri iOS set, Play Store icon and feature graphic |
+| `homecast/app-android-windows-linux` | Tauri desktop icons (`.icns`, `.ico`, PNGs), Android launcher + adaptive foreground + themed-icon layer (`ic_launcher_monochrome.xml`) + status-bar icons, Tauri iOS set, Play Store icon and feature graphic |
 | `homecast/app-web` | `icon-192`, `favicon.ico`, `favicon.svg`, `apple-touch-icon`, `icon-512`, `og-image` |
 | `homecast-cloud` | docs `logo.svg`, docs + server `favicon.ico`, `email-logo.png` |
 | `homecast-hass` | `brand/icon.png`, `brand/icon@2x.png` |
