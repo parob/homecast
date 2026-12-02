@@ -926,6 +926,33 @@ accessory→room map (`entity_identity.parent_hc_id` points at the *home*). The 
 cached per share (60s); a wide Analytics view is 100+ chunked queries and a relay round
 trip each would be unusable. Permission is never cached, only membership.
 
+## The status bar is told, on every screen
+
+Both apps draw the page under a transparent status bar, and the shell cannot
+see the page — so the page has to say what is painted there, or the glyphs end
+up white on white. `app-web/src/native/status-bar.ts` holds the rule once,
+watched from the app root (`NativeStatusBar`):
+
+1. a cover reaching the top of the screen decides (`coverAppearance`); a centred
+   dialog leaves the dark scrim under the status bar;
+2. else a page that knows better claims — the dashboard, because its wallpaper
+   is an image no background colour describes (`claimStatusBarPage`);
+3. else whatever is actually painted at the top of the screen (`paintAtTop`).
+
+Android hears every answer (`HomecastAndroid.setStatusBarDarkIcons`). iOS hears
+it only while no header has installed the bar's bridge; a header speaks for
+itself through `appearance` and its cover watcher. **Both shells keep the last
+word across a reload**, which is why a screen that says nothing is a bug: a
+sign-out from a dark wallpaper used to leave white glyphs on the white sign-in
+page.
+
+App Store build 79 reads only `appearance` (homecast#71, which reads
+`coverAppearance`, came after it), so while a cover is up the web sends the
+cover's paint as `appearance` too and hands the page's back on close. Drop that
+once no supported build predates #71. The browser and home-screen web app are
+a third route: iOS picks the glyphs from `theme-color`, which a full-screen
+dialog claims with `ownsThemeColor`.
+
 ## Long press means edit, on touch
 
 A hold on a touch device enters **Edit Layout** and picks the held thing up in
