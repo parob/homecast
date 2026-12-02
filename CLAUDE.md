@@ -291,6 +291,11 @@ for silent handshakes, reconnects, explicit closes and late callbacks.
 | `app-web/src/contexts/HistoryContext.tsx` | **The** Analytics gate — every affordance reads it. `HistoryProvider` (signed in, polls per home) and `SharedHistoryProvider` (`/s/:hash`, one flag, no query) |
 | `app-web/src/components/home-analytics/AnalyticsContent.tsx` | The whole Analytics surface. Never fetches relay data — accessories arrive as props |
 | `homecast-cloud/server/homecast/sharing/scope.py` | What a share link expands to, resolved once and cached (cloud) |
+| `app-web/src/pages/SharedEntityPage.tsx` | A share link's page: the gate (loading, passcode, each failure), then the real `Dashboard` on the share |
+| `app-web/src/share/mode.ts` | `isShare` — decided for the whole document before the app starts |
+| `app-web/src/share/household.ts` | What a link grants, laid out as the one home the dashboard draws — pure, unit-tested |
+| `app-web/src/share/backend.ts` | What the dashboard is told on a share link: GraphQL by name, relay requests by action |
+| `app-web/src/share/ShareSession.tsx` | The share's session context, and the **Shared** label and status dot that read it |
 | `app-web/src/server/local-mode.ts` | Local Mode policy — pure, unit-tested (when to serve HomeKit from this device) |
 | `app-web/src/server/local-mode-controller.ts` | Local Mode runtime: tick, write publisher, observation keep-alive |
 | `app-web/src/server/local-identity.ts` | This device's live HomeKit UUIDs ↔ the account's stable hc_ids |
@@ -366,8 +371,8 @@ into the home, room, room heading, tile and group tile menus.
 A tile's right-click menu is headed by the tile's name and where it is, then
 lists actions. The readout of raw characteristic values that used to open it
 shows only with **Developer Mode** on, which reaches the tiles through
-`contexts/DeveloperModeContext.tsx` (off by default, so a share link or the MQTT
-browser gets the plain menu).
+`contexts/DeveloperModeContext.tsx` (off by default, so the MQTT browser gets
+the plain menu).
 
 The left menu has **no "Collections" heading until the account has a
 collection**; the first is made from Create (`CollectionList`'s `showWhenEmpty`
@@ -546,6 +551,103 @@ A guide's code is tested from the published text: every
 against recorded API responses. App screenshots come from the mock home
 (`screenshots/blog.spec.ts`), never a real one.
 
+## A share link is the app
+
+A share link (`/s/{hash}`) shows the same `Dashboard` a signed-in customer has — the
+wallpaper, the left menu, the title and status row, the compact tiles and their expanded
+panels — drawn by the same components, on what the link grants. It used to be six
+`Shared*View` components on a layout of their own, which drifted from the app a little
+further with every change to the app. They are gone.
+
+The only thing that says "this is someone else's home" is the label in the header
+capsule, where a signed-in dashboard has search and its ⋯ menu: **Shared · Can control**
+or **Shared · View only**. It opens a card with the name, the access level, the
+accessory count and whether the page is live. A view-only link that a passcode can
+upgrade carries **Unlock** beside the label, never inside the card.
+
+**Share mode is decided before the app starts**, the way demo mode is (see *The home
+page is the app*). An inline script in `index.html` acts only at `/s/{hash}`: it gives
+the document a `localStorage` of its own, because the dashboard keeps the selected home
+and a copy of the home itself there, and a link opened in a browser that is also signed
+in must neither read that session nor leave someone else's home in it. `isShare`
+(`app-web/src/share/mode.ts`) is true only if that storage took; otherwise the page says
+it cannot open here. `sessionStorage` is left real — the boot-recovery guard has to
+survive a reload — and three keys that belong to the browser rather than an account
+(`cookie-consent` and the two relay WebSocket hints) pass through.
+
+Three seams answer what the dashboard asks:
+
+| Seam | Answers | From |
+|------|---------|------|
+| `shareLink`, second in the Apollo chain | every GraphQL operation except the public ones | `app-web/src/share/backend.ts` |
+| `ShareWebSocket`, chosen in `app-web/src/server/websocket.ts` | relay requests and broadcasts | `app-web/src/share/backend.ts` |
+| `useSharedWebSocket`, run by the page | the share's real socket (`/ws/shared`) | the server; forwarded as broadcasts |
+
+**Only the public share operations reach the server** — `publicEntity`,
+`publicEntityAccessories`, the two `publicEntitySet…` mutations and the two public
+history queries — and they carry the hash and passcode, never a token. Everything else is
+answered from the share or refused with `SHARE_ONLY`; a layout or setting the dashboard
+writes is kept for the visit and never sent. `share/__tests__/backend.test.ts` holds
+`PUBLIC_OPERATIONS` to exactly the documents that select only `publicEntity…` fields, so
+a new public operation fails there until it is listed.
+
+**Every kind of share becomes one home** (`share/household.ts`), so one code path draws
+all seven:
+
+| Link to | Drawn as |
+|---|---|
+| a home | that home, with the owner's room order, hidden items, wallpaper and room groups |
+| a room, an accessory, an accessory group | a home with one room |
+| a room group | a home holding the group's rooms, in the group's order |
+| a collection | a home whose rooms are the collection's groups; ungrouped accessories sit on the home itself |
+| a collection group | a home with everything on it and no rooms |
+
+Layouts are stored against the id the owner's account knows a room by, while accessories
+name it by whatever the relay answered with, so `household.ts` re-keys them
+(case- and dash-insensitively) — otherwise the owner's order and hidden items are
+silently dropped.
+
+### What a link holder does not get, and where each is switched off
+
+| Not offered | Switched off in |
+|---|---|
+| Search, the ⋯ menu, Settings, Agent | `Dashboard.tsx` — the capsule renders `ShareHeaderLabel` instead |
+| Automations | `Dashboard.tsx` — the row, the menu item and `?view=automations` |
+| Scenes and the whole-home shortcuts | `household.ts` — added to the home layout's `hiddenSummarySections`, the way an owner hides them |
+| Every right-click menu | `components/ui/context-menu.tsx` — the trigger is disabled, so a menu added later is covered too |
+| Reordering and Edit Layout | `Dashboard.tsx` — the drag sensors are an empty set and the background hold is off |
+| Share, hide, wallpaper under a room's name | `Dashboard.tsx` — `sharePageTitle` |
+| Pinning | `Dashboard.tsx` — `PinnedTabsActions.enabled` |
+| Collections, other homes, members | `backend.ts` answers each with nothing |
+
+Scenes are not a styling choice: the server does not send them on a share, and running
+one through a link would be a new permission. Adding them is a homecast-cloud change and
+a decision about what "control" covers.
+
+A link to one place (`shareIsOnePlace`: at most one room) has no left menu and no
+switcher on its name, and a room heading that only repeats the page's name is dropped.
+
+### Rules that are load-bearing
+
+- **Unlock remounts the dashboard, not the providers.** `AuthProvider` closes the
+  connection 100ms after it unmounts — by which time a replacement has already seen it
+  open and decided not to open another. Keying `WebSocketProvider` left every write
+  failing with "your home isn't connected".
+- **The connection dot is the share's.** `ServerWebSocket` is a stand-in that is always
+  "connected"; `ShareStatusDot` reports `useSharedWebSocket`, and reads `unknown` until
+  the socket has actually subscribed.
+- **`isCommunity` is false on a share link's page, even on a relay.** A Community relay
+  serves share links too, and the page must run the cloud code paths (no local login, no
+  relay duties) while still talking to the relay that served it. `config.isCommunityHost`
+  is "this origin is a relay"; `isCommunity` is that *and not a share*. Use the first for
+  where requests go, the second for which behaviour runs.
+- **No `HistoryProvider`.** `DashboardHistory` picks `SharedHistoryProvider` on a share;
+  see below for why that is a second component and not a flag.
+
+`screenshots/shared-page.spec.ts` runs every kind of link with **no account mocked at
+all**, and fails if anything but a public operation is asked of the server, or if the
+dashboard asks the share for something it has no answer to.
+
 ## Analytics on a share link
 
 A public share (`/s/{hash}`) can show Analytics for what it shares, but only if the
@@ -564,7 +666,9 @@ history the owner sees and always has; this is about anonymous link holders only
 Before this existed, a shared page hid its analytics buttons **by accident**: `/s/:hash`
 mounts outside `MainRoutes`, so no `HistoryProvider` was rendered, `useHistory()` fell
 through to the module default and every predicate answered false. Nothing had decided it,
-nothing tested it, and it was one hoisted provider away from leaking.
+nothing tested it, and it was one hoisted provider away from leaking. It now mounts the
+real `Dashboard`, which would have been exactly that hoist: `DashboardHistory` in
+`Dashboard.tsx` chooses the provider, and on a share it is never `HistoryProvider`.
 
 `SharedHistoryProvider` (same file, same context) now answers with a real flag from
 `publicEntity.analyticsEnabled`. Every consumer — `WidgetCard`'s menu and expanded-panel
@@ -625,8 +729,8 @@ panel (`ExpandedActionBar`): Analytics, Price & Deals, Edit, Share, **Pin**, and
 Analytics and Background for the page you are on are in the top-right menu, and
 so is Create (which is how a virtual accessory is made on touch); only acting on
 a row *other* than the current page has no touch route — a deliberate trade.
-`SharedAccessoryView` is the one exception
-and keeps its menu: no DndContext, no edit mode, nowhere else for its actions.
+A share link's page has no context menus on any device, for a different reason —
+see *A share link is the app*.
 
 ### The lift
 
