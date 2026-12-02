@@ -6,10 +6,10 @@
     </linearGradient>
   </defs>
   <rect width="1024" height="1024" rx="238" fill="url(#hc)"/>
-  <g fill="none" stroke="#fff" stroke-width="61.5" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M559.26 190.92 L763.6 340.92 A72 72 0 0 1 793 398.96 L793 708.5 A111 111 0 0 1 682 819.5 L330 819.5 A111 111 0 0 1 219 708.5 L219 404.2 A72 72 0 0 1 248.7 345.94 L462.56 190.67 A82 82 0 0 1 559.26 190.92 Z"/>
-    <path d="M337.47 576.75 A131.5 131.5 0 0 1 476.28 694.25"/>
-    <path d="M337.31 463.65 A249 249 0 0 1 594.39 695.13"/>
+  <g fill="none" stroke="#fff" stroke-width="68" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M560.35 190.79 L769.45 343.43 A72 72 0 0 1 799 401.58 L799 708.5 A111 111 0 0 1 688 819.5 L336 819.5 A111 111 0 0 1 225 708.5 L225 401.58 A72 72 0 0 1 254.55 343.43 L463.65 190.79 A82 82 0 0 1 560.35 190.79 Z"/>
+    <path d="M350 550.5 A144 144 0 0 1 494 694.5"/>
+    <path d="M350 430.5 A264 264 0 0 1 614 694.5"/>
   </g>
-  <circle cx="349" cy="691" r="41.5" fill="#fff"/>
+  <circle cx="360" cy="684.5" r="44" fill="#fff"/>
 </svg>

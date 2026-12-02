@@ -186,6 +186,14 @@ const ICON_SQUARE = iconSvg({ rx: 0 });
 
 console.log(`ink ${box.L},${box.T} → ${box.R},${box.B}   tight viewBox "${TIGHT}"\n`);
 
+/* 1. The vector masters ---------------------------------------------------- */
+// Written here rather than kept by hand: they sat beside params.json describing
+// the previous mark after the numbers had moved on, and mark.svg is what
+// HomecastMark.tsx is pasted from.
+console.log('brand/');
+await out(join(HERE, 'icon.svg'), Buffer.from(ICON));
+await out(join(HERE, 'mark.svg'), Buffer.from(markSvg()));
+
 /* 2. Mac + iOS ------------------------------------------------------------- */
 console.log('\napp-ios-macos/');
 const XC = join(REPO, 'app-ios-macos/Resources/Assets.xcassets');
