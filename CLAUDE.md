@@ -470,7 +470,7 @@ the web menu rendered over the same image at the same place.
 | Columns | Icons centred 40pt in, labels at 64pt. A tick gets its own 15pt column **only in a menu that has a ticked row** — `:has()` decides, written as the exception so a browser without it keeps the column |
 | Homes | A row of cells side by side (`data-menu-row`), the current one on a filled cell and never ticked. Three across at most (`HOMES_PER_MENU_ROW`); a fourth is an ordinary row straight after, no hairline between |
 | Glass | ~27% of the backdrop comes through, lightly blurred, colour pushed up: a 73% fill over `blur(10px) saturate()`. Lighter over a bright wallpaper, near-black over a dark one — that is the glass, not a bug |
-| Open / close | **The control becomes the menu.** The first frame is the control's own outline, the control is hidden while the menu is up (`data-menu-morphed`), and the menu overshoots its size by ~5% before settling at 420ms. Closing shrinks back onto the control in 260ms |
+| Open / close | **The control becomes the menu.** The first frame is the control's own outline, the control is hidden while the menu is up (`data-menu-morphed`), and the menu overshoots its size by ~5% before settling at 420ms. Closing shrinks back onto the control in 260ms, on a copy (below) |
 | Rows | The row under a finger, pointer or keyboard is a capsule 10pt in from each side, not a bar. Under a press the **dark** glass also lights up around the finger |
 | Refresh | An ordinary last row of the titled section, as `nativeMenu` appends it — not a button beside the title |
 
@@ -490,6 +490,18 @@ Traps, each of which cost a wrong turn:
   once, where the press was. The spec proves it fails without the guard — but
   only when the click is *held* ~150ms as a hand holds one; an instant
   down-and-up lands before the menu is positioned and proves nothing.
+- **The close plays on a copy, and that is load-bearing.** While a menu is
+  mounted it is one of Radix's layers. Played on the menu itself, the 260ms
+  close let the menu outlive a dialog opened from one of its rows, and that
+  order leaves `pointer-events: none` on the body for good — choose Settings,
+  dismiss it within a few frames, and nothing on the page can be clicked. So
+  the closed state carries no animation (Radix unmounts at once) and
+  `prepareClose` shrinks an inert clone instead. The clone is only shown once
+  the commit confirms the menu left: Radix re-attaches a composed ref while the
+  menu is still open, so **a ref going null is not an unmount**.
+- **Measure the trigger at rest.** `beginMorph` runs mid-press, when the button
+  is drawn slightly smaller; its painted box put the menu two thirds of a point
+  off its capsule. It uses the layout size about the painted centre.
 - **Do not put `brightness()` or `contrast()` in the backdrop filter.** The
   system darkens before it saturates, and that order needs one of them — but
   with a blur in the same chain Chromium fades the backdrop out along the
@@ -515,7 +527,7 @@ weight match, shapes do not).
 
 | File | Purpose |
 |------|---------|
-| `app-web/src/components/ui/dropdown-menu.tsx` | `native`, `cover`, `beginMorph`, the opening-click guard, the press glow's position |
+| `app-web/src/components/ui/dropdown-menu.tsx` | `native`, `cover`, `beginMorph`, `prepareClose`, the opening-click guard, the press glow's position |
 | `app-web/src/index.css` (`.menu-native`) | Every measurement, with what it was measured from |
 | `app-web/src/components/shared/HouseFilled.tsx` | The current home's icon in the row of homes |
 | `app-web/screenshots/native-style-menus.spec.ts` | The layout, the placement, the capsule highlight and the mouse guard, on phone and desktop |
