@@ -772,11 +772,11 @@ either the web app or the Swift app.
 | `app-web/src/lib/long-press.ts` | Delays, slop, and what counts as background — pure, unit-tested |
 | `app-web/src/hooks/useBackgroundLongPress.ts` | The listeners for the empty-space hold |
 | `app-web/src/lib/automation-cards.ts` | Automations ordering + visibility (pure, mirrors `home-cards.ts`) |
-| `app-web/src/components/automations/AutomationCard.tsx` | One automation card — the badge on touch, the right-click menu on a desktop |
+| `app-web/src/components/automations/AutomationCard.tsx` | One automation row — the badge on touch, the right-click menu on a desktop |
 
 ### Automations are arrangeable
 
-The Automations grid now drags and hides like the Scenes grid, across both
+The Automations list drags and hides like the Scenes grid, across both
 engines. `HomeLayoutData.automationCardOrder` is a flat list of prefixed keys
 (`hk:<uuid>`, `hc:<id>`) because the two share no id space, and
 `visibility.hiddenAutomations` is a *hidden* list so absent means shown. An
@@ -803,6 +803,75 @@ argument at all, so a hidden **Homecast** scene came back on no platform — not
 even in Edit Layout — and `ActionCard`'s badge was one-way (`kind: 'remove'`,
 not `kind: 'hide'`). Hiding a shortcut was a one-way door everywhere, and that
 settings screen was genuinely the only route back.
+
+### The Automations page and its two editors
+
+The page is one glass list. A row leads with a picture of its **trigger**,
+reads the trigger as a sentence ("Every day at 07:00", "When Front Door opens"),
+names the engine in words and ends with when it last ran: Apple Home reports
+`lastFireDate`; a Homecast row asks for its newest stored trace, which is also
+the only place a failure is recorded (amber). Wide, a row's lines are aligned
+columns; narrow, they stack. That follows the **list's** width (a container
+query), not the window's: the left menu takes a third of a small laptop.
+
+Every sentence is built from the trigger's own fields, in
+`components/automations/summary.ts` (list rows, the Apple Home editor's rows)
+and `automation-editor/step-text.ts` (canvas nodes and the phone's step list).
+**Never from the automation's name.** Two copies of a fallback that searched
+the name for the word "when" are gone; a trigger nothing can read says so. A
+row or node never shows an id where a name belongs: before the home's
+accessories arrive it says "an accessory", and once they have, a step whose
+accessory, group or scene is gone says so in amber.
+
+**Apple Home editor** (`AutomationFormDialog`) is one page, not a wizard: a
+name card with the on/off switch, then When, Only if and Do as rows that open
+their controls in place, one at a time. A list row opens it directly; the
+read-only detail dialog that used to sit in between is gone.
+
+**Homecast editor**, desktop, is canvas first. The side panel is closed until
+the header asks for it (Add step, Runs, Versions). A "+" on every connector,
+and "Add step" under any output nothing follows, say where a step goes before
+it is chosen, so it arrives wired in (`insertOnEdge` / `appendStep`). The
+header carries the last run, an on/off switch and **Test**; both Test and the
+step settings' "Test from here" go through `test-run.ts`, which routes by home.
+
+On a **phone** it opens as a list of steps (`panels/StepList.tsx`): When, then
+Do in order, an If's two paths indented under it. This is not a simplified
+view. A saved automation already is a list of steps in which an If holds two
+lists; `step-list.ts` reads the canvas's nodes and edges back into that shape
+and makes the list's edits by rewriting edges, so there is one graph to save
+and one undo history. `isListable` sends a flow the list could not show
+honestly to the canvas instead: one step leading to two at once, triggers
+leading to different steps, a loop, or Merge / Parallel / Choose.
+
+Traps, each of which shipped once:
+
+- **Handle ids come from one list** (`nodeInputHandles` / `nodeOutputHandles`
+  in `constants.ts`). The automatic layout used to wire edges to `pass` while
+  nodes drew `output`; React Flow drops an edge whose handle it cannot find, so
+  every automation without a saved layout (anything made by the Agent or over
+  MCP) opened as unconnected nodes. Saved edges are re-attached on load too.
+- **The editor holds `enabled`.** `graphToAutomation` writes `enabled: true`;
+  saving used to switch a paused automation back on.
+- **Steps are `STEP_SPACING` apart** (160). At 120 the connector's "+" covered
+  the line and its arrowhead. On a short connector someone made by hand, the
+  controls stand beside it.
+- **Both editors are dark** (`useDarkSurface`, and `dark` on the dialog
+  itself). The hook alone added the class after the portal mounted, and both
+  `useSurfaceThemeColor` and the native `coverAppearance` read the cover's
+  colour at the moment it opens: they saw white and iOS drew black glyphs over
+  a dark header. The hook stays for what the editors open (portalled to body).
+- **An MCP-made automation stores hc_ids** (homecast-cloud
+  `store_automation` → `stable_ids`). It used to store the relay's live UUIDs;
+  it still ran, but the editor could not find its accessory.
+
+| File | Purpose |
+|------|---------|
+| `app-web/src/components/automations/summary.ts` | Trigger, condition and action sentences; last-run text — pure, unit-tested |
+| `app-web/src/components/automation-editor/step-text.ts` | A step as a sentence, and whether its target has gone — pure, unit-tested |
+| `app-web/src/components/automation-editor/step-list.ts` | Flow ↔ list of steps, and the list's edits — pure, unit-tested |
+| `app-web/src/components/automation-editor/panels/StepList.tsx` | The phone's step list |
+| `app-web/src/hooks/useDarkSurface.ts` | One surface, and what it opens, in the dark palette |
 
 ## Advanced Automation Engine
 
@@ -857,17 +926,17 @@ Output schemas are defined in `NODE_OUTPUT_SCHEMAS` in `constants.ts`.
 
 | Node | Category | Engine Type | Description |
 |------|----------|-------------|-------------|
-| Device Changed | trigger | `state` / `numeric_state` | Device or service group state change |
+| Accessory Changes | trigger | `state` / `numeric_state` | An accessory or service group changes |
 | Schedule | trigger | `time` / `time_pattern` / `sun` | Time-based triggers |
 | Webhook | trigger | `webhook` | HTTP webhook trigger |
-| Set Device | action | `set_characteristic` | Control a device |
-| Run Scene | action | `execute_scene` | Execute HomeKit scene |
+| Set Accessory | action | `set_characteristic` | Control an accessory |
+| Run Scene | action | `execute_scene` | Run an Apple Home scene |
 | Set Virtual Accessory | action | `virtual` | Change a virtual accessory (switch, mode, counter, timer, number, text, date) |
 | Delay | action | `delay` | Wait for duration |
 | Notify | action | `notify` | Push/email/local notification (with action buttons) |
 | HTTP Request | action | `fire_webhook` | HTTP request (response captured as output) |
 | Code | action | `code` | Sandboxed JavaScript (receives `input` object) |
-| IF | logic | `if_then_else` | Conditional branch (true/false outputs) |
+| IF | logic | `if_then_else` | Conditional branch ("If yes" / "Otherwise" outputs) |
 | Wait | logic | `wait_for_trigger` | Pause until condition or timeout |
 | Merge | logic | `merge` | Combine data from multiple branches (2 input handles) |
 | Sub-workflow | logic | `call_script` | Execute another automation |
