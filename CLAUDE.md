@@ -1077,6 +1077,15 @@ Traps, each of which shipped once:
   not on it after mount: `useSurfaceThemeColor` and the native
   `coverAppearance` read the cover's colour the moment it opens, so a class
   added later leaves iOS drawing black glyphs over a dark header.
+- **The flow editor's header gives way by its own width** (`toolbar-layout.ts`,
+  measured with `useElementWidth`, not the window's: the dialog's margins
+  differ in the Mac app). It was one fixed row that needed ~1,300px, and the
+  dialog clips, so Test, Save and Close went off the edge on most laptops. In
+  order: status, then Runs and Versions into ⋯, then Add step and Test lose
+  their words, then Test into ⋯. Thresholds are measured at the 20px root.
+  Below `sm` the editor fills the window and pads its top by the safe area
+  **and** `--mac-app-inset`; leaving out the second put the header under the
+  Mac's traffic lights.
 - **An Apple Home automation reaches the client in hc_ids**, like the accessory
   list it is looked up in (homecast-cloud `parse_automation_*` → `_hc`). Its
   events, conditions and actions used to keep the relay's live UUIDs, so the
@@ -1103,6 +1112,7 @@ Traps, each of which shipped once:
 | `app-web/src/components/automation-editor/step-list.ts` | Flow ↔ list of steps, and the list's edits — pure, unit-tested |
 | `app-web/src/components/automation-editor/panels/StepList.tsx` | The phone's step list |
 | `app-web/src/components/automations/EngineLabel.tsx` | Which engine runs an automation, as a coloured label |
+| `app-web/src/components/automation-editor/toolbar-layout.ts` | What the flow editor's header shows at a width — pure, unit-tested |
 
 ## Advanced Automation Engine
 
