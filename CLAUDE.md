@@ -1022,7 +1022,9 @@ settings screen was genuinely the only route back.
 
 The page is one glass list. A row leads with a picture of its **trigger**,
 reads the trigger as a sentence ("Every day at 07:00", "When Front Door opens"),
-names the engine in words and ends with when it last ran: Apple Home reports
+names the engine in a coloured label (`EngineLabel`: Apple Home orange, Homecast
+blue, after each app's icon; the same label heads each editor) and ends with
+when it last ran: Apple Home reports
 `lastFireDate`; a Homecast row asks for its newest stored trace, which is also
 the only place a failure is recorded (amber). Wide, a row's lines are aligned
 columns; narrow, they stack. That follows the **list's** width (a container
@@ -1070,11 +1072,26 @@ Traps, each of which shipped once:
 - **Steps are `STEP_SPACING` apart** (160). At 120 the connector's "+" covered
   the line and its arrowhead. On a short connector someone made by hand, the
   controls stand beside it.
-- **Both editors are dark** (`useDarkSurface`, and `dark` on the dialog
-  itself). The hook alone added the class after the portal mounted, and both
-  `useSurfaceThemeColor` and the native `coverAppearance` read the cover's
-  colour at the moment it opens: they saw white and iOS drew black glyphs over
-  a dark header. The hook stays for what the editors open (portalled to body).
+- **Both editors are light**, in the app's own palette. They were dark for a
+  while; if a surface is ever made dark again, put `dark` on the dialog itself,
+  not on it after mount: `useSurfaceThemeColor` and the native
+  `coverAppearance` read the cover's colour the moment it opens, so a class
+  added later leaves iOS drawing black glyphs over a dark header.
+- **An Apple Home automation reaches the client in hc_ids**, like the accessory
+  list it is looked up in (homecast-cloud `parse_automation_*` → `_hc`). Its
+  events, conditions and actions used to keep the relay's live UUIDs, so the
+  editor found none of its accessories: no room on any Do row, and an empty
+  property menu. A row whose accessory really is missing now says so (or says
+  it is loading) instead of drawing empty controls.
+- **Opening is ready before the tap.** The Automations page fetches the
+  home's accessories, groups and scenes (the same documents and variables both
+  editors use, so they answer from the cache) and mounts the lazy flow editor,
+  closed, once the browser is idle. Both editors build their contents before
+  the first paint: the flow editor's graph in a `useState` initialiser, the
+  Apple Home form in a layout effect. There used to be a 100ms "Loading
+  editor…", then an empty frame, then generic names, then the real ones a relay
+  round trip later. The Apple Home form also no longer focuses its name field
+  on open, which raised the keyboard on a phone.
 - **An MCP-made automation stores hc_ids** (homecast-cloud
   `store_automation` → `stable_ids`). It used to store the relay's live UUIDs;
   it still ran, but the editor could not find its accessory.
@@ -1085,7 +1102,7 @@ Traps, each of which shipped once:
 | `app-web/src/components/automation-editor/step-text.ts` | A step as a sentence, and whether its target has gone — pure, unit-tested |
 | `app-web/src/components/automation-editor/step-list.ts` | Flow ↔ list of steps, and the list's edits — pure, unit-tested |
 | `app-web/src/components/automation-editor/panels/StepList.tsx` | The phone's step list |
-| `app-web/src/hooks/useDarkSurface.ts` | One surface, and what it opens, in the dark palette |
+| `app-web/src/components/automations/EngineLabel.tsx` | Which engine runs an automation, as a coloured label |
 
 ## Advanced Automation Engine
 
