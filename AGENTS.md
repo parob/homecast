@@ -125,7 +125,7 @@ MQTT browser renders home-level rows above the rooms.
 
 ### Community Mode
 
-Mac app connects as MQTT client to user-configured broker(s). Per-home, stored in UserDefaults. Settings at: Settings → Homes → [Home], MQTT section (requires Developer Mode).
+Mac app connects as MQTT client to user-configured broker(s). Per-home, stored in UserDefaults. Settings at: Settings → Homes → [Home] → Features for this home → MQTT (requires Developer Mode).
 
 ### Cloud Mode
 
@@ -314,9 +314,16 @@ for silent handshakes, reconnects, explicit closes and late callbacks.
 | `app-web/src/pages/mqtt-browser/SessionPanel.tsx` | What the inspector shows with nothing selected: connection, homes, the full publish log |
 | `app-web/src/pages/mqtt-browser/HomePanel.tsx` | A home in the inspector: MQTT on/off, relay standing, topic and room counts |
 | `app-web/src/pages/mqtt-browser/StatusBar.tsx` | Bottom bar: broker, client id, messages, rate, uptime |
-| `app-web/src/components/settings/HomeDetailView.tsx` | One home's settings, on **one page**: live-home poll, the overview (its Connection card carries Reliability), every section stacked, Remove from Cloud Relay last |
-| `app-web/src/components/settings/home/` | The per-home sections (overview, notifications, cameras, MQTT, cloud-relay removal) |
-| `app-web/src/lib/home-settings-sections.ts` | Pure catalog + gate + order for a home's sections (unit-tested) |
+| `app-web/src/components/settings/SettingsDialog.tsx` | The Settings shell: which page is showing, the desktop rail, the phone's index and push stack. See **Settings** below |
+| `app-web/src/lib/settings-nav.ts` | Pure catalog of Settings pages, their groups and gates, where old links land, and the search entries (unit-tested) |
+| `app-web/src/components/settings/kit.tsx` | What every Settings page is built from (page header, group, row, switch row, fact, segmented control) and the layout context pages navigate through |
+| `app-web/src/components/settings/HomesSection.tsx` | Settings → Homes: the setup card, a row per home (status, how it connects, who has it), homes shared with you. **Add a home** opens `AddHomeChooser` — the three ways in; only the cloud relay's has a setup |
+| `app-web/src/lib/homes-list.ts` | Pure join of homes and cloud-relay enrolments, and the three setup steps (unit-tested) |
+| `app-web/src/components/settings/HomeDetailView.tsx` | One home's settings, on **one page** in four groups: Connection (with Reliability), People, Features for this home, Remove |
+| `app-web/src/components/settings/home/` | The parts of a home's page (overview, the notifications switch, cameras, MQTT, the setup card, cloud-relay removal) |
+| `app-web/src/lib/home-settings-sections.ts` | Pure catalog + gate + order for what a home's page shows, and which group each part sits in (unit-tested) |
+| `app-web/src/components/settings/SharedItemsSection.tsx` | Settings → Sharing: **People** (a row per home) and **Share links** (a row per link, named for what it opens, with who it lets in); a row opens its own page (`ShareEditor`, the Share dialog's own body, or a home's members) |
+| `app-web/src/components/settings/IntegrationsSection.tsx` | Settings → Integrations: connected apps always; endpoints, access tokens and webhooks with Developer Mode |
 | `app-web/src/components/home-members/` | A home's members list (`HomeMembers`) and its data hook (`useHomeMembers`) — the same component in Settings → Homes → *home* and in the Share dialog |
 | `app-web/src/lib/home-members.ts` | Pure member rows + the one-line summary on the homes list (unit-tested) |
 | `app-web/src/lib/create-options.ts` | Pure catalog for the top-right menu's Create chooser (unit-tested) |
@@ -385,9 +392,9 @@ the plain menu).
 
 The left menu has **no "Collections" heading until the account has a
 collection**; the first is made from Create (`CollectionList`'s `showWhenEmpty`
-keeps the heading up for the tour's step). **Settings → Display** leads with
-Text size, Compact view and Tab bar and folds the rest under "More display
-options", which opens itself when a save inside it fails.
+keeps the heading up for the tour's step). **Settings → Display** is three headed groups (Text
+and density, Home screen, Browser window) with every setting in view; a failed
+save shows beside the setting it belongs to.
 
 A relay that is connected but has no homes gets its own page ("Your relay has
 no homes yet", with Check again and Set up a different way). Do not gate an
@@ -461,7 +468,7 @@ unless hidden one by one. Old `scenes` and `status` entries in
 Keep `actions` and the legacy `scenes`, `status` and `automations` values in
 `SUMMARY_SECTION_ORDER`: normalising a write must not silently discard old
 settings. The old Automations section switch no longer controls access to its
-menu. A home's Home Screen section controls only the Homecast scenes. Individual cards are revealed through
+menu. **Settings → Display → Home screen** carries the Homecast scenes switch, one per home (the value still lives in that home's layout). Individual cards are revealed through
 Edit Layout on touch or Show Hidden Items on desktop, then unhidden on the card.
 `hiddenScenes` must not be normalised against the currently fetched scene list:
 that list can be empty while the relay is offline.
@@ -657,10 +664,93 @@ switcher on its name, and a room heading that only repeats the page's name is dr
 all**, and fails if anything but a public operation is asked of the server, or if the
 dashboard asks the share for something it has no answer to.
 
+## Settings
+
+Settings is one catalog read three ways. `lib/settings-nav.ts` lists the pages,
+their groups and their gates; the desktop rail, the phone's index and search all
+read it, so they cannot disagree about what exists or what it is called.
+
+| Group | Pages |
+|-------|-------|
+| Homes | All homes, then **every home, always listed** with the dashboard's own status dot |
+| Preferences | Display, Notifications, Agent |
+| Access | Sharing, Integrations |
+| Account | Plan, Account |
+| This Mac / iPhone / browser | Relay, App |
+
+It opens on **Homes**. Notifications, Agent and Plan are cloud-only; Plan also
+needs the cloud package's pane to be built in. Relay shows on a relay-capable
+Mac in Cloud and on every device in Community.
+
+**A page is always the same three things**, from `components/settings/kit.tsx`:
+a `SettingsPageHeader`, `SettingsGroup`s under plain headings, and rows inside
+each group's card. Every page draws its own header. A group's `id` is its
+anchor (`data-settings-group`) — search and links between pages scroll to it.
+
+**Explanations live behind ⓘ, not on the page.** A page's `description`, a
+group's `description` and a row's `info` render as a small info button beside
+the title (`InfoButton` in the kit). What stays visible under a row is a few
+words at most, or a value that changes — a status, a count, the chosen option.
+Use `subtitle` on a page header for a fact about the thing the page is about
+("Room in County Hall · 14 accessories"). Phones show a group's ⓘ but not a
+page's, so anything a person must be able to find on a phone (Agent's "always
+asks before…") goes on a group, not the page title. Live state — Local Mode's
+status, a relay that is offline — stays in view.
+
+**Pages reach the shell through context, not props.** `useSettingsLayout()`
+gives `{ phone, navigate(tab, { anchor?, homeId? }) }`. On a phone the dialog's
+own bar already carries the page's name and the way back, so the header drops
+its title there. Do not thread navigation callbacks through page props.
+
+**One level below a page, never a second sidebar.** A page's items open as
+pages of their own: a home from Homes, a share or a home's People from Sharing.
+The shell holds which one is open (`homeId`, or `item` for any other page's
+items, set through `navigate(tab, { item: { key, title } })`), so a desktop
+draws a breadcrumb back and a phone's bar names the item and steps back to the
+page. Sharing used to be a list with an editor beside it — a second sidebar
+inside a dialog that already has one, and a second back button on a phone.
+
+**Two layouts.** A desktop gets the rail beside the page. A phone gets a
+full-screen push stack — index → page → (a home, or a page's own item) — and
+the index rows carry a summary of what is behind them. Both are seeded when the dialog opens, because
+`useIsMobile()` starts undefined; guard the seed on it and a deep link lands on
+the index.
+
+**Old page ids still resolve.** `api-access` and `webhooks` land on Integrations,
+`local-mode` on App, and Community's `plan` on App → About
+(`resolveSettingsTab`). `?settings=` values are typed by people and outlive
+builds; anything unknown lands on Homes rather than on nothing.
+
+**Search is a filter over on-screen names**, not an interpreter: each entry is a
+setting's own name, its group and its page. There is deliberately no synonym
+list. When a setting is added, renamed or moved, update `SETTINGS_SEARCH_ENTRIES`.
+
+Where things moved, for anyone following an old note:
+
+| Was | Now |
+|-----|-----|
+| Account → Open at Login, tutorial, Developer Mode, version | App |
+| Local Mode (its own page) | App → Local Mode, still behind Developer Mode |
+| API Access, Webhooks (pages) | Integrations, still behind Developer Mode |
+| Sharing → Authorized Apps tab | Integrations → Connected apps (not behind Developer Mode) |
+| Display → Smart Deals | Plan |
+| A home → Home Screen | Display → Home screen, one switch per home |
+| Community's "Community" page | Relay (name, local portal, connected relay) and App → About |
+
+### The cloud panes are a second repo
+
+Plan, Agent and the cloud Relay pane live in `@homecast/cloud` and are built
+from the host's kit (`@/components/settings/kit`). The two repos deploy
+separately, so each redesigned pane carries a static `settingsKit = true`. A
+pane without it is an older package: the host draws that page's header itself,
+and draws the Smart Deals switch under Plan, because the switch has left Display
+and an older Plan pane has no row for it. **Ship the web half first** — the
+cloud panes import files that only exist once it has.
+
 ## Analytics on a share link
 
 A public share (`/s/{hash}`) can show Analytics for what it shares, but only if the
-home's owner says so. The **Analytics** section of **Settings → Homes → *home*** carries a second switch,
+home's owner says so. Under **Analytics** in **Settings → Homes → *home* → Features for this home** sits a second switch,
 **Analytics on shared links**, nested under the recording toggle and **off by default**.
 
 The two flags are separate and **ANDed at read time** (`history_enabled AND
@@ -904,7 +994,7 @@ The Notify action node delivers push only (email notifications were removed):
 | Relay alert | Community: local `UNUserNotificationCenter`. Cloud: APNs round trip to the relay Mac, with a local-banner fallback when the cloud WS is down | Relay owner | Always on |
 | Push | APNs to Mac/iOS apps + FCM to the Android app (NO browser web push — that path was removed) | You + home members | Per-device mutes |
 
-**Per-device mutes** replace the old account-wide preference hierarchy: a `NotificationMute` row (user, device_fingerprint, scope device/home/automation) means muted; default is everything on. Settings → Notifications configures **the device it is open on** — master toggle, per-home toggles, and per-automation toggles for automations containing a Notify action (detected by `src/automation/utils/actionWalker.ts`). Enforcement is server-side at push-token selection. Device identity is a stable localStorage fingerprint (`app-web/src/lib/device-identity.ts`) — never derive it from the push token.
+**Per-device mutes** replace the old account-wide preference hierarchy: a `NotificationMute` row (user, device_fingerprint, scope device/home/automation) means muted; default is everything on. Settings → Notifications configures **the device it is open on** — the master switch, then a switch per home that opens onto a switch for each of that home's automations containing a Notify action (detected by `src/automation/utils/actionWalker.ts`). A home's own page repeats only its one switch. Enforcement is server-side at push-token selection. Device identity is a stable localStorage fingerprint (`app-web/src/lib/device-identity.ts`) — never derive it from the push token.
 
 **Key files:**
 
@@ -912,8 +1002,8 @@ The Notify action node delivers push only (email notifications were removed):
 |------|---------|
 | `app-web/src/lib/device-identity.ts` | Stable per-device fingerprint (macos-/android- localStorage UUID) |
 | `app-web/src/hooks/useAndroidPush.ts` | Android FCM token registration (the only web-side push code) |
-| `app-web/src/components/settings/NotificationsSection.tsx` | Settings UI (this-device master mute, test send, history) |
-| `app-web/src/components/settings/home/HomeNotificationsSection.tsx` | Per-home + per-automation mutes, on the home's own page |
+| `app-web/src/components/settings/NotificationsSection.tsx` | Settings → Notifications: this device's master mute and test send, the homes-and-automations tree, history |
+| `app-web/src/components/settings/home/HomeNotificationsSection.tsx` | The one per-home switch on the home's own page, with the link to the automations on Notifications |
 | `app-web/src/hooks/useNotificationMutes.ts` | Shared mute state for both screens (one Apollo cache entry) |
 | `app-ios-macos/Sources/Server/NotificationManager.swift` | Local + remote notifications |
 | `app-ios-macos/Sources/NotificationService/` | Notification Service Extension (icon attachments) |
