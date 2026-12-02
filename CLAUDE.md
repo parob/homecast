@@ -331,12 +331,107 @@ for silent handshakes, reconnects, explicit closes and late callbacks.
 | `app-web/src/lib/marketing-routes.ts` | Which paths are the website, not the app — pure, unit-tested (collapsed to the dashboard inside the native shell) |
 | `app-web/src/lib/swipe.ts` | Left-menu swipe decisions — axis lock, travel/flick thresholds, what yields to a scroller (pure, unit-tested) |
 | `app-web/src/hooks/useDrawerSwipe.ts` | The listeners: `useEdgeSwipeOpen` (edge → open, scoped to its dialog) and `useSwipeToClose` (wired into every `side="left"` sheet) |
-| `app-web/src/components/scenes/ScenesSection.tsx` | The Scenes summary section — pill + the one grid holding both card kinds |
-| `app-web/src/components/scenes/SceneCard.tsx` | One Apple Home scene card |
-| `app-web/src/components/actions/ActionCard.tsx` | One shortcut card (derived, not authored) |
+| `app-web/src/components/scenes/ScenesSection.tsx` | `useSceneCards`: both kinds of scene card, run state, and every scene dialog |
+| `app-web/src/components/scenes/SceneTile.tsx` | The one tile both kinds are drawn with — the press layer, the corner control, the lit state |
+| `app-web/src/components/scenes/SceneCard.tsx` | One Apple Home scene: a press runs it |
+| `app-web/src/components/actions/ActionCard.tsx` | One Homecast scene (derived, not authored): a button, or a switch that opens a panel |
+| `app-web/src/components/scenes/scene-state.ts` | Pure: whether the home matches a scene, its summary, default icon, snapshot, what can join one (unit-tested) |
+| `app-web/src/lib/scene-style.ts` | Pure: a scene's stored icon and colour over its default (unit-tested) |
+| `app-web/src/components/scenes/SceneDetailsDialog.tsx` | The details sheet a press on a scene tile opens, for either kind |
+| `app-web/src/components/scenes/AddSceneDialog.tsx` | Add a scene: make your own, Homecast's catalogue, hidden scenes; the one-time introduction card |
+| `app-web/src/components/actions/catalogue-copy.ts` | What each Homecast scene is called and says about itself |
 | `app-web/src/components/actions/useHomeActionRunner.ts` | Shortcut run state: what's running, how far, which way |
 | `app-web/src/lib/home-cards.ts` | Pure ordering for the merged grid — prefixed keys, unknown keys skipped (unit-tested) |
 | `app-web/src/lib/summary-sections.ts` | Pure catalog + visibility for the summary row and both scene kinds (unit-tested) |
+
+### Scenes: two kinds, one tile
+
+There are two kinds of scene and they share a grid. An **Apple Home scene** is
+authored and saved in Apple Home. A **Homecast scene** (`action` in the code) is
+derived from what the home contains — All lights, Lock up, Everything off — and
+is never saved anywhere: `deriveHomeActions` in `actions/catalog.ts` rebuilds it
+from the accessory list.
+
+Both are drawn by `SceneTile`, on `WidgetWrapper`, the glass an accessory tile
+stands on. The rule the tile enforces:
+
+**The tile explains. The button in its corner acts.**
+
+| Scene | A press on the tile | The corner |
+|---|---|---|
+| Apple Home scene | opens the details sheet (Edit is one step further in) | a play button that runs it |
+| One-way Homecast scene (Lock up) | opens the details sheet | a play button that runs it |
+| Two-way Homecast scene (All lights) | opens the group panel; **About** is a pill at its foot | a switch |
+
+The play button is there **only while a run is possible**: not while the scene
+is running, while the layout is being arranged, when there is nothing left to
+do ("All locked"), or for a view-only member. The tile still opens in all of
+those but editing, which is when the "why can't I run this?" question comes up.
+A pinned tab has no sheet to open, so there the whole row runs too.
+
+It has been both other ways. The tile used to open the editor, with a 24px play
+arrow as the only way to run; then for a day the whole tile ran the scene and
+three dots opened the details — which made a tile that runs look exactly like
+one that does not, and made running, the press that sets several accessories
+at once, the easy one to make by accident (Rob, 2026-12-02).
+
+**The tile's press target is a layer under its content, beside the corner
+control, not a wrapper round it.** A button inside a button is presentational to
+a screen reader, and `aria-disabled` reaches every focusable descendant. Tests
+reach the body through `[data-scene-press]` (labelled "*name* details") and the
+play button through `[data-scene-play]` ("Run *name*"); `data-testid="scene-…"` /
+`"action-…"` is the tile.
+
+**"On" is derived, not stored.** `sceneMatch` (`scene-state.ts`) compares a
+scene's target values with the accessories' current ones, and a scene the home
+matches is lit exactly like a lamp that is on. A one-way Homecast scene with
+nothing left to do is lit too — it used to be drawn at half strength, which read
+as broken.
+
+`scene.execute` returns only `{success, sceneId}`, and HomeKit fires no observer
+for writes the relay made itself, so nothing tells the client what a scene
+changed. After a successful run `useSceneCards` writes the scene's own targets
+into this client's Apollo cache (`updateCharacteristicInCache`); other clients
+catch up when they next refresh. For the same reason a failure can only say
+**Did not run** — there are no per-accessory results to show.
+
+**A scene's default icon comes from structure, never its name**:
+`defaultSceneStyle` reads `actionSetType` (Wake Up, Sleep, Home Departure…) or,
+failing that, the one kind of accessory the scene sets. What someone picks
+instead is stored per home.
+
+| `HomeLayoutData` key | Holds |
+|---|---|
+| `sceneStyles` | Chosen icon and colour per scene id; only the pieces that differ from the default |
+| `actionExclusions` | Accessories left out of a Homecast scene, per scene id |
+| `scenesIntroDismissed` | The one-time introduction card has been put away |
+
+`HomeLayoutData` is declared twice — `hooks/useEntityLayout.ts` and
+`lib/graphql/types.ts` — and a new key goes in both. `updateLayout` computes
+from the layout it captured, so two writes in one tick clobber each other: the
+editor saves icon and placement in **one** write.
+
+**Add a scene** is one sheet, opened by the plus on the Scenes heading, the
+Create chooser's Scene, and the tile an empty Scenes shelf leaves behind. It
+offers New scene, *From how the home is now* (`snapshotActions`: what is on,
+with its brightness), Homecast's catalogue with a switch each, and any hidden
+Apple Home scenes with a way back. **Settings → Homes → *home* → Home Screen →
+Choose scenes** opens the same catalogue; it is a door to that list, not a
+second one. Hiding from a tile raises a toast with Undo.
+
+Things that are load-bearing:
+
+- **A virtual accessory cannot join an Apple Home scene** (`canJoinScene`, by
+  its `isVirtual` flag). It has no characteristic in Apple Home to write to, so
+  the editor's picker and the snapshot both leave it out.
+- **Nothing in the Scenes shelf leaves the layout when Edit Layout starts.**
+  The introduction card stays with its buttons off and the heading's plus stays
+  in place, invisible — the mode begins on the press that starts a drag, and
+  anything removed then moves every drop target under the finger.
+- **A share link gets none of the managing affordances** (`canManageScenes` in
+  `Dashboard`): no plus, no introduction, no layout writes.
+- A group reports its size as "5 accessories" (`ServiceGroupWidget`), not
+  devices.
 
 ### Room scenes, status, and Automations
 
@@ -357,7 +452,12 @@ explicitly; hidden cards are revealed only after a lift ends. The existing
 ScenesSection wrapper remains for standalone consumers.
 
 Whole-home and ungrouped orders live in `HomeLayoutData.dashboardItemOrder`,
-keeping them separate for each home. `SceneGridSizing` measures natural content
+keeping them separate for each home. Like a room's `itemOrder`, they are read
+**from the Apollo cache, re-rendered in the drop's own turn** (`itemOrderVersion`),
+not from the home layout query: dnd-kit measures the dropped tile to aim its
+landing animation before a query hears about the cache write, and reading the
+query flew every drop on the home shelf back to where it began
+(`screenshots/home-shelf-drop.spec.ts`). `SceneGridSizing` measures natural content
 to give visible scene cards one shared height while keeping their full names.
 
 Room `itemOrder` now mixes accessory IDs, `group-<id>`, `action:<id>`, and
@@ -907,6 +1007,10 @@ There used to be a **Settings → Homes → *home* → Automations** page of swi
 which was the desktop way back before the card had a menu. It is gone, and so is
 the Scenes equivalent (`HomeActionsSection`) that followed it. Both grids now
 reveal on `editMode || showHidden`.
+
+(Home Screen settings has a **Choose scenes** row again, but it is not that page
+back: it opens the Add a scene sheet's catalogue — see *Scenes: two kinds, one
+tile*.)
 
 The Scenes one closed a wider hole than this: `visibleActions` took no reveal
 argument at all, so a hidden **Homecast** scene came back on no platform — not
