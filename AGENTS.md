@@ -452,6 +452,74 @@ Edit Layout on touch or Show Hidden Items on desktop, then unhidden on the card.
 `hiddenScenes` must not be normalised against the currently fetched scene list:
 that list can be empty while the relay is offline.
 
+### The dashboard's two menus are the system's, drawn on the web
+
+The home's name and the header's ⋯ open real `UIMenu`s in the iOS app
+(`NativeHeaderBar.swift`) and Radix dropdowns everywhere else. `native` on
+`DropdownMenuContent` makes the web's the same object. **Every number in
+`.menu-native` (`index.css`) was measured off the system menu** in the iOS 26.5
+simulator — accessibility frames, pixel traces, a 60fps recording — and the
+comment above each rule says what was measured. Do not tune them by eye;
+re-measure. The method that worked: a throwaway app that builds the two menus
+exactly as `buildTitleMenu` / `buildMenu` do, shown over test images (a grey
+ramp, colour bars, hard edges, photographs, a screenshot of the dashboard), with
+the web menu rendered over the same image at the same place.
+
+| Part | What iOS does, and so what this does |
+|------|--------------------------------------|
+| Columns | Icons centred 40pt in, labels at 64pt. A tick gets its own 15pt column **only in a menu that has a ticked row** — `:has()` decides, written as the exception so a browser without it keeps the column |
+| Homes | A row of cells side by side (`data-menu-row`), the current one on a filled cell and never ticked. Three across at most (`HOMES_PER_MENU_ROW`); a fourth is an ordinary row straight after, no hairline between |
+| Glass | ~27% of the backdrop comes through, lightly blurred, colour pushed up: a 73% fill over `blur(10px) saturate()`. Lighter over a bright wallpaper, near-black over a dark one — that is the glass, not a bug |
+| Open / close | **The control becomes the menu.** The first frame is the control's own outline, the control is hidden while the menu is up (`data-menu-morphed`), and the menu overshoots its size by ~5% before settling at 420ms. Closing shrinks back onto the control in 260ms |
+| Rows | The row under a finger, pointer or keyboard is a capsule 10pt in from each side, not a bar. Under a press the **dark** glass also lights up around the finger |
+| Refresh | An ordinary last row of the titled section, as `nativeMenu` appends it — not a button beside the title |
+
+`cover` picks how the menu sits on its control: `"bar"` for a button on a plate
+(mark the plate `data-menu-source`; the whole capsule is replaced, not just ⋯),
+`"text"` for a heading that is its own trigger (the menu's corner lands on the
+words' corner; the call site says how far inside the trigger's box they start).
+The component measures the control and hands the stylesheet `--mn-sx0`,
+`--mn-sy0`, `--mn-r0x`, `--mn-r0y` and `--mn-fill0`; the keyframes are progress
+from those to the menu, so nothing about the morph is hard-coded to one button.
+
+Traps, each of which cost a wrong turn:
+
+- **A covering menu opens under the pointer**, and Radix chooses an item on a
+  pointer-up it did not see go down. With a mouse, the click that opened the
+  home menu chose a home. `handlePointerUpCapture` drops a release that comes at
+  once, where the press was. The spec proves it fails without the guard — but
+  only when the click is *held* ~150ms as a hand holds one; an instant
+  down-and-up lands before the menu is positioned and proves nothing.
+- **Do not put `brightness()` or `contrast()` in the backdrop filter.** The
+  system darkens before it saturates, and that order needs one of them — but
+  with a blur in the same chain Chromium fades the backdrop out along the
+  menu's right and bottom edges. The fill does the tone curve instead, at the
+  cost of pure primaries behind the menu greying slightly.
+- **Captures over plain black and white say nothing about glass.** They fix the
+  fill at two points and leave its opacity free; the first version was 80%
+  opaque with a 30pt blur and matched both. Measure over content.
+- **Liquid Glass picks dark or light from what is behind it** at the extremes
+  (a dark-mode menu over a mostly white page goes light). The web picks from
+  `isDarkBackground`, which `NativeHeaderBar` also follows, so they agree in
+  ordinary use.
+- **Playwright's emulated device scale snaps boxes and text to whole CSS
+  pixels**, so a third of a point cannot be checked in a screenshot there.
+  Trust `getBoundingClientRect` for those; the pixels are right on a real 3×
+  screen.
+- **iOS caps a menu at 520pt and scrolls the rest.** Applied under
+  `(pointer: coarse)` only: with a mouse a hidden scroll is easy to miss.
+
+Left out on purpose: the lens bend along the rim, the liquid outline mid-morph,
+and Apple's own symbols (the web draws its icon set; positions, sizes and stroke
+weight match, shapes do not).
+
+| File | Purpose |
+|------|---------|
+| `app-web/src/components/ui/dropdown-menu.tsx` | `native`, `cover`, `beginMorph`, the opening-click guard, the press glow's position |
+| `app-web/src/index.css` (`.menu-native`) | Every measurement, with what it was measured from |
+| `app-web/src/components/shared/HouseFilled.tsx` | The current home's icon in the row of homes |
+| `app-web/screenshots/native-style-menus.spec.ts` | The layout, the placement, the capsule highlight and the mouse guard, on phone and desktop |
+
 ## The blog
 
 `homecast.cloud/blog/` lives in the web app: posts are markdown in
