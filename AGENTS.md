@@ -486,11 +486,24 @@ item (`automations-menu-item`).
 The top-right menu has one **Create**, which opens a chooser for an automation,
 a scene, a room group, a collection or a virtual accessory
 (`lib/create-options.ts`). It
-replaced separate Create Scene, Add Room Group and Add Accessory items there
-and in the left menu's right-click menus, which now hold only what is about the
-row clicked: Share, Pin, Analytics, Background, Hide, and Remove for a home.
-**Show Hidden Items lives in the top-right menu only**; it is no longer copied
-into the home, room, room heading, tile and group tile menus.
+replaced separate Create Scene, Add Room Group and Add Accessory items there.
+
+**The left menu is for getting around; ⋯ is where you act on the page you are
+on.** A home or room row's right-click menu offers only **Hide** (and **Remove**
+for a home nothing serves any more); a collection row has no menu. Share,
+Analytics, Background, Rename, Delete and Select Accessories are in ⋯ once the
+page is open. The room's and room group's name on the page is plain words on a
+desktop and the switcher on a phone (`pageTitle`), with no actions under it.
+**Sign Out** is in Settings → Account only.
+
+**Hide means hidden everywhere** — left menu, home view, the room's own view, a
+share link, the Mac menu bar. Rooms used to have three hides (menu only, home
+only, both) and accessories two (home view, room view); `lib/room-visibility.ts`
+and `lib/accessory-visibility.ts` now read the **union** of every list a layout
+may carry (`hiddenRoomsOf`, `hiddenAccessoriesOf`) — that read is the migration —
+and a toggle writes the same list to all of them, because a Community Mac on an
+older bundled build, and the cloud's `homes_extras.apply_hidden`, read the
+per-surface keys.
 
 A tile's right-click menu is headed by the tile's name and where it is, then
 lists actions. The readout of raw characteristic values that used to open it
@@ -582,7 +595,7 @@ Keep `actions` and the legacy `scenes`, `status` and `automations` values in
 `SUMMARY_SECTION_ORDER`: normalising a write must not silently discard old
 settings. The old Automations section switch no longer controls access to its
 menu. **Settings → Display → Home screen** carries the Homecast scenes switch, one per home (the value still lives in that home's layout). Individual cards are revealed through
-Edit Layout on touch or Show Hidden Items on desktop, then unhidden on the card.
+**Edit** (⋯, every device), then unhidden on the card.
 `hiddenScenes` must not be normalised against the currently fetched scene list:
 that list can be empty while the relay is offline.
 
@@ -972,14 +985,20 @@ once no supported build predates #71. The browser and home-screen web app are
 a third route: iOS picks the glyphs from `theme-color`, which a full-screen
 dialog claims with `ownsThemeColor`.
 
-## Long press means edit, on touch
+## Edit, and long press on touch
 
-A hold on a touch device enters **Edit Layout** and picks the held thing up in
+**Edit** (⋯ → Edit, then Done) is one mode on every device: badges to hide and
+resize, hidden things shown dimmed with Unhide, drag to arrange. The Mac used
+to have "Show Hidden Items" instead and never entered the mode; that is gone, so
+`editMode` is no longer gated on `isTouchDevice` anywhere. With a mouse, drag
+stays live outside Edit and right-click Hide stays as a shortcut; the hold
+gesture and `beginLift` remain touch-only.
+
+A hold on a touch device enters **Edit** and picks the held thing up in
 the same gesture — tiles, group tiles, scene and shortcut cards, sidebar rows,
 tab-bar tabs and automations. A hold on empty dashboard background enters the
 mode with nothing lifted. On anything with a mouse (the Mac app, a browser, the
-Windows/Linux build) nothing changed: right-click still opens the same menus,
-and the gesture never fires.
+Windows/Linux build) the gesture never fires.
 
 The discriminator is the device-level `touchMode` from `LayoutEditContext`, not
 per-gesture `pointerType`.
@@ -1039,15 +1058,10 @@ engines. `HomeLayoutData.automationCardOrder` is a flat list of prefixed keys
 unresolvable key is skipped, not pruned — the Homecast half is only fetched once
 the section is open, so that is the normal state, not an edge case.
 
-Hiding is offered on the card, by whichever route that device has. Touch enters
-Edit Layout and uses the badge; a desktop never enters that mode at all, and
-right-clicks the card instead — the same menu a scene card has always had.
-
-Both halves have to exist together, because a hidden card has nothing to
-right-click. Touch reveals hidden cards by entering Edit Layout; a desktop
-reveals them with **Show Hidden Items**, which is why `AutomationsSection` takes
-a `showHidden` prop rather than reading `editMode` alone. Drop either half and
-hiding becomes a one-way door on that platform.
+Hiding is offered on the card: the badge in Edit on every device, and a
+desktop's right-click as a shortcut — the same menu a scene card has always had.
+A hidden card has nothing to right-click, so it comes back through Edit, which
+reveals hidden cards (`AutomationsSection`'s `showHidden` prop).
 
 There used to be a **Settings → Homes → *home* → Automations** page of switches,
 which was the desktop way back before the card had a menu. It is gone, and so is
