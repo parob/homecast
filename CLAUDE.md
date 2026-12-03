@@ -91,7 +91,7 @@ Your Mac                         LAN / Tunnel          External
 | `DELETE /rest/scenes/:id` | Delete a scene by ID |
 | `POST /rest/scene` | Execute a scene by name (`{home, name}`) |
 | `GET /rest/rooms` | List rooms (`?home=X`) |
-| `POST /mcp` | MCP endpoint (19 tools). Devices/scenes: `get_state`, `set_state`, history: `get_history`, `query_history`, `run_scene`, `create_scene`, `update_scene`, `delete_scene`. **HomeKit** automations: `get_automations`, `create_automation`, `update_automation`, `delete_automation`. **Homecast engine** automations: `get_hc_automations`, `create_hc_automation`, `update_hc_automation`, `delete_hc_automation`, `create_virtual_accessory`, `update_virtual_accessory`, `delete_virtual_accessory` |
+| `POST /mcp` | MCP endpoint (23 tools). Devices/scenes: `get_state`, `set_state`, history: `get_history`, `query_history`, `run_scene`, `create_scene`, `update_scene`, `delete_scene`. **HomeKit** automations: `get_automations`, `create_automation`, `update_automation`, `delete_automation`. **Homecast engine** automations: `get_hc_automations`, `create_hc_automation`, `update_hc_automation`, `delete_hc_automation`, `run_hc_automation`, `get_hc_automation_runs`, `get_hc_automation_versions`, `restore_hc_automation_version`, `create_virtual_accessory`, `update_virtual_accessory`, `delete_virtual_accessory`. Every step type the editor builds can be written and read back whole (`homecast-cloud/docs/public/reference/mcp.md`) |
 | `WebSocket :5657` | Real-time updates |
 
 `/rest/*` and `/mcp` are handled by JS (`local-rest.ts`, `local-mcp.ts`) via the Swift→JS bridge. `/health` and `/config.json` are served directly by `LocalHTTPServer.swift` (they respond before the web app is loaded) and return `{mode, version, port, wsPort, mqtt}`.
@@ -1075,7 +1075,7 @@ query), not the window's: the left menu takes a third of a small laptop.
 
 Every sentence is built from the trigger's own fields, in
 `components/automations/summary.ts` (list rows, the Apple Home editor's rows)
-and `automation-editor/step-text.ts` (canvas nodes and the phone's step list).
+and `automation-editor/step-text.ts` (the outline and the Flow view).
 **Never from the automation's name.** Two copies of a fallback that searched
 the name for the word "when" are gone; a trigger nothing can read says so. A
 row or node never shows an id where a name belongs: before the home's
@@ -1087,48 +1087,68 @@ name card with the on/off switch, then When, Only if and Do as rows that open
 their controls in place, one at a time. A list row opens it directly; the
 read-only detail dialog that used to sit in between is gone.
 
-**Homecast editor**, desktop, is canvas first. The side panel is closed until
-the header asks for it (Add step, Runs, Versions). A "+" on every connector,
-and "Add step" under any output nothing follows, say where a step goes before
-it is chosen, so it arrives wired in (`insertOnEdge` / `appendStep`). The
-header carries the last run, an on/off switch and **Test**; both Test and the
-step settings' "Test from here" go through `test-run.ts`, which routes by home.
+**Homecast editor** is one outline on every screen (`panels/OutlineView.tsx`):
+When, Only if, then Do in order. If, Choose one path, At the same time,
+Repeat, and a Wait with something to do if it times out are **blocks** that
+hold their own paths, indented under them, each path with its own "+". What
+follows a block sits back at the outer level: it runs whichever path was
+taken. Settings open beside the steps on a desktop and over them on a phone;
+the header carries the name, on/off, Outline/Flow, undo/redo, **History**
+(runs and saved versions, one panel), **Test** and Save.
 
-On a **phone** it opens as a list of steps (`panels/StepList.tsx`): When, then
-Do in order, an If's two paths indented under it. This is not a simplified
-view. A saved automation already is a list of steps in which an If holds two
-lists; `step-list.ts` reads the canvas's nodes and edges back into that shape
-and makes the list's edits by rewriting edges, so there is one graph to save
-and one undo history. `isListable` sends a flow the list could not show
-honestly to the canvas instead: one step leading to two at once, triggers
-leading to different steps, a loop, or Merge / Parallel / Choose.
+The outline is not a simplification. A saved automation *is* a list of steps
+in which those blocks hold lists (`if_then_else.then/else`,
+`choose.choices/default`, `parallel.branches`, `repeat.sequence`,
+`wait_*.onTimeout`), and `outline/model.ts` is exactly that shape. The
+**Flow view** (`panels/FlowView.tsx`, `outline/layout.ts`) draws the same
+outline, laid out for you, edited with the same "+" and settings: nothing to
+drag or wire, so nothing can be left unconnected and nothing exists that the
+outline cannot show.
+
+Adding asks in one set of plain words on both screens (`panels/StepPicker.tsx`:
+a panel on a desktop, a sheet of tiles on a phone), with search. Merge and
+Sticky Note are not offered: the step after a block already runs whichever path
+ran, a later step can use any earlier step's value, and a note lives on its
+step (under More). Values from earlier steps are picked by name and shown as
+chips — "Agent's answer" rather than `{{ nodes['ag'].data.text }}` —
+(`outline/earlier-values.ts`, `panels/TemplateField.tsx`); the saved text is
+still the engine's template. **Test** asks which trigger to act out when there
+are several, and marks the run on the outline itself: done, failed and why,
+paths not taken. Opening a run from History does the same.
 
 Traps, each of which shipped once:
 
-- **Handle ids come from one list** (`nodeInputHandles` / `nodeOutputHandles`
-  in `constants.ts`). The automatic layout used to wire edges to `pass` while
-  nodes drew `output`; React Flow drops an edge whose handle it cannot find, so
-  every automation without a saved layout (anything made by the Agent or over
-  MCP) opened as unconnected nodes. Saved edges are re-attached on load too.
-- **The editor holds `enabled`.** `graphToAutomation` writes `enabled: true`;
-  saving used to switch a paused automation back on.
-- **Steps are `STEP_SPACING` apart** (160). At 120 the connector's "+" covered
-  the line and its arrowhead. On a short connector someone made by hand, the
-  controls stand beside it.
+- **Opening and saving changes nothing.** `outline/convert.ts` rebuilds each
+  step from the one it loaded (`raw`), replacing only the fields its settings
+  own (`MODELED` in `serialization/step-convert.ts`) and putting back saved
+  values the form still shows unchanged (a condition's ids, an offset written in
+  seconds, an object body). The canvas this replaced saved Choose, At the same
+  time and Repeat **empty**, a Wait that waited for nothing, only the first
+  condition, and no sun offsets or error handling on reopen. Pinned by
+  `outline/__tests__/round-trip.test.ts`, which round-trips every step type.
+- **No layout is saved.** `uiState` keeps only old sticky notes. A saved
+  layout referenced step ids, and an edit over MCP gives steps new ids, so the
+  editor opened an agent-edited automation with its steps unconnected and a save
+  dropped them. MCP updates now clear it too.
+- **The editor holds `enabled`** and the automation's own fields (description,
+  mode) by building on the automation as last saved; saving used to switch a
+  paused automation back on and reset its mode.
 - **Both editors are light**, in the app's own palette. They were dark for a
   while; if a surface is ever made dark again, put `dark` on the dialog itself,
   not on it after mount: `useSurfaceThemeColor` and the native
   `coverAppearance` read the cover's colour the moment it opens, so a class
   added later leaves iOS drawing black glyphs over a dark header.
-- **The flow editor's header gives way by its own width** (`toolbar-layout.ts`,
-  measured with `useElementWidth`, not the window's: the dialog's margins
-  differ in the Mac app). It was one fixed row that needed ~1,300px, and the
-  dialog clips, so Test, Save and Close went off the edge on most laptops. In
-  order: status, then Runs and Versions into ⋯, then Add step and Test lose
-  their words, then Test into ⋯. Thresholds are measured at the 20px root.
-  Below `sm` the editor fills the window and pads its top by the safe area
-  **and** `--mac-app-inset`; leaving out the second put the header under the
-  Mac's traffic lights.
+- **The editor's header folds by measuring itself** (`useToolbarFit`,
+  `toolbar-layout.ts`): while it overflows, one more thing gives way — the
+  last run, words, History then Test into ⋯, the Homecast label, Save's word,
+  undo/redo — and it settles before paint. Fixed width thresholds were wrong
+  the first time the text size or a name changed, and clipped Save. Below `sm`
+  the editor fills the window and pads its top by the safe area **and**
+  `--mac-app-inset`; leaving out the second put the header under the Mac's
+  traffic lights.
+- **A Wait's "if it times out" steps need the new engine** (`onTimeout`, run by
+  `ActionExecutor` before carry-on/stop). A relay runs the engine from the web
+  bundle it loaded, so it ignores them until it restarts.
 - **An Apple Home automation reaches the client in hc_ids**, like the accessory
   list it is looked up in (homecast-cloud `parse_automation_*` → `_hc`). Its
   events, conditions and actions used to keep the relay's live UUIDs, so the
@@ -1137,9 +1157,9 @@ Traps, each of which shipped once:
   it is loading) instead of drawing empty controls.
 - **Opening is ready before the tap.** The Automations page fetches the
   home's accessories, groups and scenes (the same documents and variables both
-  editors use, so they answer from the cache) and mounts the lazy flow editor,
-  closed, once the browser is idle. Both editors build their contents before
-  the first paint: the flow editor's graph in a `useState` initialiser, the
+  editors use, so they answer from the cache) and mounts the lazy Homecast
+  editor, closed, once the browser is idle. Both editors build their contents
+  before the first paint: the Homecast editor's outline in a `useState` initialiser, the
   Apple Home form in a layout effect. There used to be a 100ms "Loading
   editor…", then an empty frame, then generic names, then the real ones a relay
   round trip later. The Apple Home form also no longer focuses its name field
@@ -1152,10 +1172,14 @@ Traps, each of which shipped once:
 |------|---------|
 | `app-web/src/components/automations/summary.ts` | Trigger, condition and action sentences; last-run text — pure, unit-tested |
 | `app-web/src/components/automation-editor/step-text.ts` | A step as a sentence, and whether its target has gone — pure, unit-tested |
-| `app-web/src/components/automation-editor/step-list.ts` | Flow ↔ list of steps, and the list's edits — pure, unit-tested |
-| `app-web/src/components/automation-editor/panels/StepList.tsx` | The phone's step list |
+| `app-web/src/components/automation-editor/outline/` | The outline: `model` (the shape), `convert` (automation ↔ outline), `ops` (edits), `layout` (the Flow view), `labels`, `earlier-values` — pure, unit-tested |
+| `app-web/src/components/automation-editor/serialization/step-convert.ts` | One step ↔ its settings, keeping every field the settings do not own |
+| `app-web/src/components/automation-editor/panels/OutlineView.tsx` | The outline, desktop and phone |
+| `app-web/src/components/automation-editor/panels/FlowView.tsx` | The Flow view |
+| `app-web/src/components/automation-editor/panels/TemplateField.tsx` | Text with earlier values as chips, and the picker |
 | `app-web/src/components/automations/EngineLabel.tsx` | Which engine runs an automation, as a coloured label |
-| `app-web/src/components/automation-editor/toolbar-layout.ts` | What the flow editor's header shows at a width — pure, unit-tested |
+| `app-web/src/components/automation-editor/toolbar-layout.ts` | What the header gives up, step by step — pure, unit-tested (`useToolbarFit` measures) |
+| `app-web/src/lib/automation-webhook.ts` | Webhook trigger ids and addresses, for both editions |
 
 ## Advanced Automation Engine
 
@@ -1182,18 +1206,18 @@ app-web/src/automation/           # Engine core
 ├── types/automation.ts           # All type definitions (triggers, actions, conditions)
 └── types/execution.ts            # ExecutionTrace, TraceStep, StateChangeEvent
 
-app-web/src/components/automation-editor/  # Visual editor
-├── AutomationEditorDialog.tsx    # Main dialog: canvas, toolbar, undo/redo
-├── constants.ts                  # Node definitions, output schemas, categories
-├── nodes/BaseNode.tsx            # Universal node renderer (multi-input/output handles)
+app-web/src/components/automation-editor/  # The editor
+├── AutomationEditorDialog.tsx    # Header, outline/flow, settings, history, test, undo
+├── constants.ts                  # Step kinds, output schemas, categories
+├── outline/                      # The automation's own shape, its edits and its layout
 ├── panels/
-│   ├── NodePalette.tsx           # Drag-and-drop palette
-│   ├── NodeConfigPanel.tsx       # Right tray config (per-node-type forms)
-│   └── ExecutionHistoryPanel.tsx # Execution trace viewer
-├── edges/ControlFlowEdge.tsx     # Smooth step edges
-└── serialization/
-    ├── graphToAutomation.ts      # React Flow graph → Automation JSON
-    └── automationToGraph.ts      # Automation JSON → React Flow graph
+│   ├── OutlineView.tsx           # When / Only if / Do, blocks and their paths
+│   ├── FlowView.tsx              # The same, drawn as a flow
+│   ├── StepPicker.tsx            # Adding a trigger, condition or step
+│   ├── NodeConfigPanel.tsx       # A step's settings (per-kind forms, More)
+│   ├── HistoryPanel.tsx          # Runs and saved versions
+│   └── ExecutionHistoryPanel.tsx # Run list and trace viewer
+└── serialization/step-convert.ts # One step ↔ its settings
 ```
 
 ### Data Flow Model
@@ -1206,24 +1230,37 @@ Every node captures output accessible to downstream nodes via expressions:
 
 Output schemas are defined in `NODE_OUTPUT_SCHEMAS` in `constants.ts`.
 
-### Node Types (Palette)
+### What Add offers
 
-| Node | Category | Engine Type | Description |
-|------|----------|-------------|-------------|
-| Accessory Changes | trigger | `state` / `numeric_state` | An accessory or service group changes |
-| Schedule | trigger | `time` / `time_pattern` / `sun` | Time-based triggers |
-| Webhook | trigger | `webhook` | HTTP webhook trigger |
-| Set Accessory | action | `set_characteristic` | Control an accessory |
-| Run Scene | action | `execute_scene` | Run an Apple Home scene |
-| Set Virtual Accessory | action | `virtual` | Change a virtual accessory (switch, mode, counter, timer, number, text, date) |
-| Delay | action | `delay` | Wait for duration |
-| Notify | action | `notify` | Push/email/local notification (with action buttons) |
-| HTTP Request | action | `fire_webhook` | HTTP request (response captured as output) |
-| Code | action | `code` | Sandboxed JavaScript (receives `input` object) |
-| IF | logic | `if_then_else` | Conditional branch ("If yes" / "Otherwise" outputs) |
-| Wait | logic | `wait_for_trigger` | Pause until condition or timeout |
-| Merge | logic | `merge` | Combine data from multiple branches (2 input handles) |
-| Sub-workflow | logic | `call_script` | Execute another automation |
+| In the editor | Engine type | Notes |
+|---|---|---|
+| An accessory changes | `state` / `numeric_state` | Accessory or service group |
+| A time of day | `time` / `time_pattern` / `sun` | |
+| An accessory stops responding | `device_availability` | |
+| A web address is called | `webhook` | Its address: `/rest/hooks/<128-bit id>` (below) |
+| Another automation fails | `event` `automation.error` | |
+| Set an accessory / Run a scene / Set a virtual accessory | `set_characteristic`, `set_service_group` / `execute_scene` / `virtual` | |
+| Send a notification / Ask the Agent | `notify` / `agent` | |
+| Wait a while / Wait until something happens | `delay` / `wait_for_trigger` | A wait can have "if it times out" steps (`onTimeout`) |
+| If, otherwise / Choose one path / Stop here | `if_then_else` / `choose` / `stop` | |
+| Do things at the same time / Repeat | `parallel` / `repeat` | |
+| Send a web request / Run code / Run another automation / Remember a value | `fire_webhook` / `code` / `call_script` / `variables` | |
+
+Only if offers an accessory's state, a time of day, daylight and a formula.
+Kinds that are kept but not offered — Merge, a wait on a formula, a "started
+by" condition — open, run and save as they are.
+
+### Webhook triggers
+
+A webhook trigger's id is its only credential (callers cannot log in), so it is
+minted with 128 random bits (`newWebhookId`), and an id shorter than 24
+characters gets no address. The cloud serves
+`https://api.homecast.cloud/rest/hooks/<id>` (homecast-cloud
+`automation_webhook.py`: per-id and per-caller rate limits, 64 KB bodies, a
+plain 404 for anything unknown) and sends the relay an
+`automation.webhook_trigger` **request**, which crosses pods. Community serves
+the same path on the Mac, ahead of its login gate. The body is
+`{{ trigger.webhook_payload }}`.
 
 ### Service Group Triggers
 
