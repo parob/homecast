@@ -474,11 +474,14 @@ to its Show in selector; it never rewrites HomeKit targets.
 Status is a wrapping row of readings beneath the heading, with tap/hover details
 and the existing Analytics gate. Whether it shows is an **app-wide** Display
 setting (`showHomeStatus`, per device like the other display prefs), not a
-per-home one. Automations is a **page of the home**: a row in the left menu
-under "All Rooms", and an entry in the phone's heading dropdown and the iOS
-title menu beside the rooms (`?view=automations`). It holds both engines,
-ordering, and hide/unhide controls. It used to be a dialog behind the top-right
-menu. The tutorial points at the left-menu row (the heading menu on a phone).
+per-home one. Automations is a **page of the home** (`?view=automations`),
+opened from **Automations in the top-right ⋯ menu** — the general section, so a
+room's ⋯ reaches it too. It holds both engines, ordering, and hide/unhide
+controls. It was a dialog behind ⋯, then a row among the rooms in the left menu
+and the phone's heading menu, where it read as one more room. A **share link**
+keeps that row (`automationsAmongRooms`): its capsule has no ⋯ menu, so the row
+is a link holder's only route. The tutorial and Agent's pointing ring the ⋯
+item (`automations-menu-item`).
 
 The top-right menu has one **Create**, which opens a chooser for an automation,
 a scene, a room group, a collection or a virtual accessory
