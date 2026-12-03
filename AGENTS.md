@@ -1140,12 +1140,19 @@ Traps, each of which shipped once:
   added later leaves iOS drawing black glyphs over a dark header.
 - **The editor's header folds by measuring itself** (`useToolbarFit`,
   `toolbar-layout.ts`): while it overflows, one more thing gives way — the
-  last run, words, History then Test into ⋯, the Homecast label, Save's word,
-  undo/redo — and it settles before paint. Fixed width thresholds were wrong
+  last run, Delete into ⋯, words, History then Test into ⋯, the Homecast
+  label, Save's word, undo/redo — and it settles before paint. ⋯ is only
+  there when something is in it. Fixed width thresholds were wrong
   the first time the text size or a name changed, and clipped Save. Below `sm`
   the editor fills the window and pads its top by the safe area **and**
   `--mac-app-inset`; leaving out the second put the header under the Mac's
   traffic lights.
+- **Removing a block keeps its steps** (`removeStep`), in the order of its
+  paths, where the block was — as deleting an If does in Shortcuts. "Remove
+  with its N steps" is the separate, explicit choice. It used to take them all:
+  the Flow view draws a block's steps under it, so removing one card read as
+  deleting everything after it, and an automation the old canvas saved as one
+  trigger-splitting Choose emptied completely.
 - **A Wait's "if it times out" steps need the new engine** (`onTimeout`, run by
   `ActionExecutor` before carry-on/stop). A relay runs the engine from the web
   bundle it loaded, so it ignores them until it restarts.
