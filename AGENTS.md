@@ -523,6 +523,14 @@ through the rest of the page:
   `!bg-transparent`), the chevron after a name is a bare glyph, and there is no
   + beside Scenes (⋯ → Create → Scene). The iOS native bar still draws a disc
   chevron until the Swift side follows.
+- **The page title is laid out the same on every device** (homecast-web#357):
+  the path — the home — small on its own line and a plain link back, the
+  page's name large beneath (34px on a phone, 30px on a desktop). There is one
+  ⌄ on the line, after the page you are on, and only where it opens the
+  switcher (`pageNameIsSwitcher`: a phone, or a desktop with the left menu
+  hidden). A desktop with the menu hidden also gets ‹ in the ☰ capsule
+  (`desktop-back`) on a room or Automations page, where the phone has its ‹.
+  There is no "/" anywhere; the home's ⌄ beside a › was #356's mistake.
 
 **There is one kind of group you make: a Collection, and it can hold whole rooms**
 as well as single accessories, from any home (`lib/collection-items.ts`). A room
@@ -536,8 +544,9 @@ server refuses to create them.
 on.** A home or room row's right-click menu offers only **Hide** (and **Remove**
 for a home nothing serves any more); a collection row has no menu. Share,
 Analytics, Background, Rename, Delete and Add Rooms & Accessories are in ⋯ once the
-page is open. The room's name on the page is plain words on a
-desktop and the switcher on a phone (`pageTitle`), with no actions under it.
+page is open. The room's name on the page is the switcher wherever the left
+menu is not there to do it — a phone, or a desktop with the menu hidden — and
+plain words otherwise (`pageTitle`), with no actions under it.
 **Sign Out** is in Settings → Account only.
 
 **Hide means hidden everywhere** — left menu, home view, the room's own view, a
