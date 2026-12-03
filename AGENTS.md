@@ -322,7 +322,9 @@ for silent handshakes, reconnects, explicit closes and late callbacks.
 | `app-web/src/components/settings/HomeDetailView.tsx` | One home's settings, on **one page** in four groups: Connection (with Reliability), People, Features for this home, Remove |
 | `app-web/src/components/settings/home/` | The parts of a home's page (overview, the notifications switch, cameras, MQTT, the setup card, cloud-relay removal) |
 | `app-web/src/lib/home-settings-sections.ts` | Pure catalog + gate + order for what a home's page shows, and which group each part sits in (unit-tested) |
-| `app-web/src/components/settings/SharedItemsSection.tsx` | Settings → Sharing: **People** (a row per home) and **Share links** (a row per link, named for what it opens, with who it lets in); a row opens its own page (`ShareEditor`, the Share dialog's own body, or a home's members) |
+| `app-web/src/lib/settings-nav.ts` | Settings' pages: the homes, then **YOU** — Appearance, Notifications, Account, Advanced — and the map from every old tab id (display, sharing, app, plan, api-access, webhooks…) to where it now lives |
+| `app-web/src/components/settings/ShareLinks.tsx` | A home's share links, under its People; collection links (they span homes) on All homes |
+| `app-web/src/lib/home-connection-words.ts` | A home's Connection card in plain words ("Connected through Your Mac · Online", "Can add and edit accessories") — "relay" is said only in Advanced |
 | `app-web/src/components/settings/IntegrationsSection.tsx` | Settings → Integrations: connected apps always; endpoints, access tokens and webhooks with Developer Mode |
 | `app-web/src/components/home-members/` | A home's members list (`HomeMembers`) and its data hook (`useHomeMembers`) — the same component in Settings → Homes → *home* and in the Share dialog |
 | `app-web/src/lib/home-members.ts` | Pure member rows + the one-line summary on the homes list (unit-tested) |
@@ -404,7 +406,7 @@ instead is stored per home.
 |---|---|
 | `sceneStyles` | Chosen icon and colour per scene id; only the pieces that differ from the default |
 | `actionExclusions` | Accessories left out of a Homecast scene, per scene id |
-| `scenesIntroDismissed` | The one-time introduction card has been put away |
+| `scenesIntroDismissed` | The one-time introduction card was put away — the card is gone, the key is no longer read |
 
 `HomeLayoutData` is declared twice — `hooks/useEntityLayout.ts` and
 `lib/graphql/types.ts` — and a new key goes in both. `updateLayout` computes
@@ -442,8 +444,19 @@ Things that are load-bearing:
 
 The dashboard places scenes directly in the device grids. A scene targeting one
 known room appears in that room; multi-room scenes, roomless targets, and incomplete
-or unknown targets appear in the home’s **Scenes** section. Derived Homecast actions also stay in
-that section because their controls affect the entire home.
+or unknown targets appear in the home’s **Scenes** row.
+
+The home has two sections of its own before the rooms. **Scenes** (`SCENES_ROW`, stored
+as `scenes`) holds what you run — Apple Home scenes and the one-way Homecast scenes —
+drawn as buttons (`SceneTile`'s `pill`). A press opens the scene's details and ▶ runs
+it — the full tiles' rule, kept by Rob on 2026-12-03 (`SCENE_PRESS_RUNS = false` in
+`components/scenes/scene-press.ts`). **Whole home** (`HOME_LEVEL_ROOM`, stored as
+`home-level`) holds the two-way Homecast scenes (All lights, All fans — switches, not
+runs) and accessories with no room. They were one shelf headed Scenes with four kinds
+of card in it. The Scenes row's order falls back to the one saved under `home-level`,
+where scene cards were arranged before the split. There is no intro card and no
+catalogue in Add a scene any more; hiding a Homecast scene is Edit's job, and the old
+per-home switch for the whole kind (`hiddenSummarySections: ['actions']`) is not read.
 
 `app-web/src/lib/scene-rooms.ts` resolves the targets (arrays from Community,
 JSON from Cloud) and matches UUIDs case-insensitively. A scene's **Show in** selector
@@ -489,8 +502,7 @@ is a link holder's only route. The tutorial and Agent's pointing ring the ⋯
 item (`automations-menu-item`).
 
 The top-right menu has one **Create**, which opens a chooser for an automation,
-a scene, a room group, a collection or a virtual accessory
-(`lib/create-options.ts`). It
+a scene, a collection or a virtual accessory (`lib/create-options.ts`). It
 replaced separate Create Scene, Add Room Group and Add Accessory items there.
 
 **Quiet unless something needs you** (homecast-web#355). The same rule runs
@@ -512,11 +524,19 @@ through the rest of the page:
   + beside Scenes (⋯ → Create → Scene). The iOS native bar still draws a disc
   chevron until the Swift side follows.
 
+**There is one kind of group you make: a Collection, and it can hold whole rooms**
+as well as single accessories, from any home (`lib/collection-items.ts`). A room
+item follows what is in the room — resolved at render time, never copied — and the
+cloud expands it in a collection share (`public_entity_accessories`). Room Groups
+and groups inside collections are gone (no non-admin account had either); old
+`room_group`/`collection_group` share links show "No Longer Available", and the
+server refuses to create them.
+
 **The left menu is for getting around; ⋯ is where you act on the page you are
 on.** A home or room row's right-click menu offers only **Hide** (and **Remove**
 for a home nothing serves any more); a collection row has no menu. Share,
-Analytics, Background, Rename, Delete and Select Accessories are in ⋯ once the
-page is open. The room's and room group's name on the page is plain words on a
+Analytics, Background, Rename, Delete and Add Rooms & Accessories are in ⋯ once the
+page is open. The room's name on the page is plain words on a
 desktop and the switcher on a phone (`pageTitle`), with no actions under it.
 **Sign Out** is in Settings → Account only.
 
@@ -537,9 +557,11 @@ the plain menu).
 
 The left menu has **no "Collections" heading until the account has a
 collection**; the first is made from Create (`CollectionList`'s `showWhenEmpty`
-keeps the heading up for the tour's step). **Settings → Display** is three headed groups (Text
-and density, Home screen, Browser window) with every setting in view; a failed
-save shows beside the setting it belongs to.
+keeps the heading up for the tour's step). **Settings → Appearance** has three
+controls — Text size, Compact tiles, Automatic backgrounds. The six display settings
+that went (tab bar style, group by room, counts, home status, info-only accessories,
+full width) are pinned to their defaults in `getDeviceSettings`, the one place stored
+display settings are read, so an old stored value is simply ignored.
 
 A relay that is connected but has no homes gets its own page ("Your relay has
 no homes yet", with Check again and Set up a different way). Do not gate an
@@ -618,7 +640,7 @@ unless hidden one by one. Old `scenes` and `status` entries in
 Keep `actions` and the legacy `scenes`, `status` and `automations` values in
 `SUMMARY_SECTION_ORDER`: normalising a write must not silently discard old
 settings. The old Automations section switch no longer controls access to its
-menu. **Settings → Display → Home screen** carries the Homecast scenes switch, one per home (the value still lives in that home's layout). Individual cards are revealed through
+menu. There is no Homecast-scenes switch in Settings any more. Individual cards are revealed through
 **Edit** (⋯, every device), then unhidden on the card.
 `hiddenScenes` must not be normalised against the currently fetched scene list:
 that list can be empty while the relay is offline.
@@ -763,11 +785,10 @@ all seven:
 
 | Link to | Drawn as |
 |---|---|
-| a home | that home, with the owner's room order, hidden items, wallpaper and room groups |
+| a home | that home, with the owner's room order, hidden items and wallpaper |
 | a room, an accessory, an accessory group | a home with one room |
-| a room group | a home holding the group's rooms, in the group's order |
-| a collection | a home whose rooms are the collection's groups; ungrouped accessories sit on the home itself |
-| a collection group | a home with everything on it and no rooms |
+| a collection | a home whose rooms are the collection's rooms; single accessories sit on the home itself |
+| a room group or collection group (old links only) | "No Longer Available" |
 
 Layouts are stored against the id the owner's account knows a room by, while accessories
 name it by whatever the relay answered with, so `household.ts` re-keys them
@@ -976,8 +997,8 @@ share's scope), `purgeHistory` or `setHistorySeriesConfig` (administration; a sh
 is not an admin credential).
 
 Scope resolution is not re-derived: `homecast/sharing/scope.py` calls
-`public_entity_accessories` and reads the answer, because a room, room-group or
-accessory-group share can only be expanded **by the relay** — the server holds no
+`public_entity_accessories` and reads the answer, because a room share, an accessory-group
+share or a collection holding rooms can only be expanded **by the relay** — the server holds no
 accessory→room map (`entity_identity.parent_hc_id` points at the *home*). The result is
 cached per share (60s); a wide Analytics view is 100+ chunked queries and a relay round
 trip each would be unusable. Permission is never cached, only membership.
@@ -1535,6 +1556,13 @@ same origin are never read or written), switches analytics off, and writes a con
 policy limiting the page to its own origin. `isDemo` (`app-web/src/demo/mode.ts`) is true only if
 the path is `/demo` **and** that storage took; otherwise the route is a 404. Do not test
 `isDemo` loosely or set the flag anywhere else.
+
+**It is also first run's way in for someone with nothing to connect yet.** The welcome
+question's fourth answer, **None of these yet**, navigates to `/demo` (`app-web/src/demo/entry.ts`),
+the same sandbox — so nothing in it can reach the person's own session, server or relay,
+and everything is thrown away on exit. `DemoHomeBar` (`components/layout/DemoHomeBar.tsx`)
+draws **Demo home** and **Connect yours ›**, which replaces the location with `/portal` and
+the question again. Not offered in the Mac app (it is the relay) or Community (no `/demo`).
 
 Nothing leaves the page. Three seams answer what the app would have sent:
 
