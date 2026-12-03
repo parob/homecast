@@ -66,6 +66,12 @@ final class NativeHeaderModel: ObservableObject {
     @Published var currentHomeId: String?
     @Published var showMenu = true
     @Published var showSearch = true
+    /// Whether to draw Agent's own button. Off until the page asks: Agent is
+    /// not offered to everyone, and a page that predates the button never
+    /// asks, so it keeps Agent in its ⋯ menu and the bar draws no second way
+    /// in. `homecastNativeHeaderAgent` (HomecastApp.swift) is how the page
+    /// learns this build can draw it.
+    @Published var showAgent = false
     @Published var showOverflow = true
     /// Whether to draw the large title band. Off in the layout with a
     /// permanent sidebar (landscape phone, iPad), where the page draws its
@@ -192,6 +198,7 @@ final class NativeHeaderModel: ObservableObject {
         }
         if let value = payload["showMenu"] as? Bool { showMenu = value }
         if let value = payload["showSearch"] as? Bool { showSearch = value }
+        if let value = payload["showAgent"] as? Bool { showAgent = value }
         if let value = payload["showOverflow"] as? Bool { showOverflow = value }
         if let value = payload["largeTitle"] as? Bool { largeTitle = value }
         if payload.index(forKey: "statusColor") != nil {
@@ -283,7 +290,7 @@ final class NativeHeaderModel: ObservableObject {
     /// The raw values are the wire format — they cross into JavaScript verbatim
     /// as `window.__homecastNativeHeader.tap('<rawValue>')`.
     enum Control: String {
-        case menu, status, search, overflow
+        case menu, status, search, agent, overflow
     }
 
     func tap(_ control: Control) {
@@ -2362,6 +2369,7 @@ final class WebHostingController<Content: View>: UIHostingController<Content>, P
             navigationController?.navigationBar.tintColor = ink
             moreItem.tintColor = ink
             searchItem.tintColor = ink
+            agentItem.tintColor = ink
         }
         refreshControl.tintColor = ink
         refreshIndicator.color = ink ?? .secondaryLabel
@@ -2458,6 +2466,12 @@ final class WebHostingController<Content: View>: UIHostingController<Content>, P
             }
             moreItem.image = UIImage(systemName: "ellipsis")
             trailing.append(moreItem)
+        }
+        // Trailing items are laid out from the edge inwards, so this order
+        // reads search, Agent, ⋯ across the bar: the web header's own.
+        if model.showAgent {
+            agentItem.primaryAction = UIAction(image: UIImage(systemName: "sparkle")) { _ in model.tap(.agent) }
+            trailing.append(agentItem)
         }
         if model.showSearch {
             searchItem.primaryAction = UIAction(image: UIImage(systemName: "magnifyingglass")) { _ in model.tap(.search) }
@@ -2559,6 +2573,14 @@ final class WebHostingController<Content: View>: UIHostingController<Content>, P
     private lazy var searchItem: UIBarButtonItem = {
         let item = UIBarButtonItem(primaryAction: UIAction(image: UIImage(systemName: "magnifyingglass")) { _ in })
         item.accessibilityLabel = "Search"
+        return item
+    }()
+
+    /// Agent, as a button of its own rather than a row in the ⋯ menu. A tap
+    /// presses the page's Agent button, as a tap on search presses its search.
+    private lazy var agentItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(primaryAction: UIAction(image: UIImage(systemName: "sparkle")) { _ in })
+        item.accessibilityLabel = "Agent"
         return item
     }()
 }
