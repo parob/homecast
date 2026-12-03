@@ -471,8 +471,13 @@ that have not been arranged in their room. Visible reorders retain absent IDs so
 hidden or offline cards keep their places. Dragging a scene between rooms points
 to its Show in selector; it never rewrites HomeKit targets.
 
-Status is a wrapping row of readings beneath the heading, with tap/hover details
-and the existing Analytics gate. Whether it shows is an **app-wide** Display
+Status is a wrapping row beneath the heading, with tap/hover details and the
+existing Analytics gate: **readings, then only what needs you.** Temperature,
+humidity and motion-while-there-is-some are in the page's ink; unlocked or
+jammed locks, open doors and windows, and low batteries are amber, in the same
+icon-and-text style. Good news ("All closed", "Locked", "No motion") is not
+said, and there is no row-level chart button — each reading's panel has its
+own, and Analytics is in ⋯. Whether it shows is an **app-wide** Display
 setting (`showHomeStatus`, per device like the other display prefs), not a
 per-home one. Automations is a **page of the home** (`?view=automations`),
 opened from **Automations in the top-right ⋯ menu** — the general section, so a
@@ -487,6 +492,25 @@ The top-right menu has one **Create**, which opens a chooser for an automation,
 a scene, a room group, a collection or a virtual accessory
 (`lib/create-options.ts`). It
 replaced separate Create Scene, Add Room Group and Add Accessory items there.
+
+**Quiet unless something needs you** (homecast-web#355). The same rule runs
+through the rest of the page:
+
+- **No status dot while all is well.** `StatusBadge` draws nothing until it has
+  words ("Offline", "Standing in"); the iOS native bar gets `statusColor: null`.
+  Its card is **⋯ → Connection** (`ConnectionDialog`) on every home and room
+  page. A share link keeps its always-present `ShareStatusDot`: it has no ⋯.
+- **Lit means something is on.** A one-way scene in effect — Apple Home's or a
+  Homecast one like "Everything off" — stays a dark tile ("In effect", "All
+  off"); a two-way one (All lights) lights while anything in it is on.
+- **A lock says what it will do.** A Lock / Unlock button, not a switch; the
+  circle (`iconNeedsYou`, full strength) and "Unlocked" are amber, the tile is
+  never lit, the battery shows only when low.
+- **One control style in the header.** ☰ sits on the capsule's plate (the glass
+  on a `p-[2px]` wrapper — both glass classes on one button lose the fill to
+  `!bg-transparent`), the chevron after a name is a bare glyph, and there is no
+  + beside Scenes (⋯ → Create → Scene). The iOS native bar still draws a disc
+  chevron until the Swift side follows.
 
 **The left menu is for getting around; ⋯ is where you act on the page you are
 on.** A home or room row's right-click menu offers only **Hide** (and **Remove**
