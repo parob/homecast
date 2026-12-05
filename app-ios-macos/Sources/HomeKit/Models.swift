@@ -694,13 +694,33 @@ struct AutomationEventModel {
 
 // MARK: - Automation Condition Model (from NSPredicate)
 
+/// One node of an event trigger's conditions, read from — and written back to —
+/// the NSPredicate HomeKit keeps them in.
+///
+/// That predicate is a tree that can combine with AND, OR and NOT: Apple Home's
+/// own "between sunset and sunrise" is `sunset <= now() OR sunrise > now()`.
+/// The top level is reported as a plain list, all of which must hold (an AND at
+/// the root spreads into it), so an automation whose conditions are all-of reads
+/// exactly as it always has. Anything else is a group:
+///
+///     {"type": "group", "operator": "or" | "not" | "and", "conditions": [...]}
+///
+/// "or" holds when any one of its parts does; "not" when none of them does
+/// (Foundation evaluates a NOT over several parts as none-of, and the Homecast
+/// engine's "not" means the same); "and" appears only inside one of those.
+/// Groups nest.
+///
+/// This used to flatten every compound predicate into one list whatever its
+/// type, so an OR read exactly like an AND — and writing it back made it one.
+/// Every trigger now says `conditionGroups: true` (AutomationTriggerModel), which
+/// is how the cloud and the web tell this reader from that one.
 struct AutomationConditionModel {
-    let type: String  // "characteristic", "time", "significantEvent", "presence", "unknown"
+    let type: String  // "characteristic", "time", "significantEvent", "presence", "group", "unknown"
     // Characteristic condition (merged from compound predicate pair)
     let accessoryId: String?
     let accessoryName: String?
     let characteristicType: String?
-    let comparisonOperator: String?  // "equalTo", "lessThan", "greaterThan", "lessThanOrEqualTo", "greaterThanOrEqualTo"
+    let comparisonOperator: String?  // "equalTo", "notEqualTo", "lessThan", "greaterThan", "lessThanOrEqualTo", "greaterThanOrEqualTo"
     let value: JSONValue?
     // Time condition
     let beforeTime: [String: Int]?
@@ -710,81 +730,151 @@ struct AutomationConditionModel {
     let afterEvent: String?
     // Fallback
     let predicateFormat: String?
+    /// A significant event condition's offset from the event, in minutes:
+    /// positive is after it, negative before — as on a significantTime event.
+    var offsetMinutes: Int? = nil
+    /// A group's "and", "or" or "not".
+    var logicalOperator: String? = nil
+    /// A group's parts.
+    var children: [AutomationConditionModel]? = nil
 
+    // MARK: Reading
+
+    /// The conditions `predicate` holds, all of which must pass.
     static func from(predicate: NSPredicate?) -> [AutomationConditionModel] {
         guard let predicate = predicate else { return [] }
+        return allOf(predicate)
+    }
 
-        if let compound = predicate as? NSCompoundPredicate {
-            // Check if this is a characteristic condition pair (identity + value)
-            if compound.compoundPredicateType == .and,
-               compound.subpredicates.count == 2,
-               let sub0 = compound.subpredicates[0] as? NSComparisonPredicate,
-               let sub1 = compound.subpredicates[1] as? NSComparisonPredicate {
-                let merged = mergeCharacteristicPair(sub0, sub1)
-                if let merged = merged { return [merged] }
-            }
-            // Otherwise flatten all subpredicates
-            return compound.subpredicates.flatMap { sub in
-                from(predicate: sub as? NSPredicate)
-            }
+    /// The parts of `predicate` that must all hold: an AND spreads into its
+    /// parts, anything else is one condition or group.
+    private static func allOf(_ predicate: NSPredicate) -> [AutomationConditionModel] {
+        guard let compound = predicate as? NSCompoundPredicate, compound.compoundPredicateType == .and else {
+            return [node(predicate)]
         }
+        if let leaves = characteristicLeaves(compound) { return leaves }
+        return parts(of: compound).flatMap(allOf)
+    }
 
+    /// The parts of `predicate` of which any one must hold.
+    private static func anyOf(_ predicate: NSPredicate) -> [AutomationConditionModel] {
+        guard let compound = predicate as? NSCompoundPredicate, compound.compoundPredicateType == .or else {
+            return [node(predicate)]
+        }
+        return parts(of: compound).flatMap(anyOf)
+    }
+
+    /// One condition, or a group, for `predicate`.
+    private static func node(_ predicate: NSPredicate) -> AutomationConditionModel {
         if let comparison = predicate as? NSComparisonPredicate {
-            return [parseComparison(comparison)]
+            return parseComparison(comparison)
         }
+        guard let compound = predicate as? NSCompoundPredicate, !compound.subpredicates.isEmpty else {
+            return unknown(predicate)
+        }
+        switch compound.compoundPredicateType {
+        case .and:
+            let all = allOf(compound)
+            return all.count == 1 ? all[0] : group("and", all)
+        case .or:
+            let any = anyOf(compound)
+            return any.count == 1 ? any[0] : group("or", any)
+        case .not:
+            // NOT (a OR b) is "none of a, b" — the shape the write side makes.
+            let inner = parts(of: compound)
+            if inner.count == 1, let or = inner[0] as? NSCompoundPredicate, or.compoundPredicateType == .or {
+                return group("not", anyOf(or))
+            }
+            return group("not", inner.map(node))
+        @unknown default:
+            return unknown(predicate)
+        }
+    }
 
-        return [AutomationConditionModel(
+    private static func parts(of compound: NSCompoundPredicate) -> [NSPredicate] {
+        compound.subpredicates.compactMap { $0 as? NSPredicate }
+    }
+
+    private static func group(_ op: String, _ children: [AutomationConditionModel]) -> AutomationConditionModel {
+        AutomationConditionModel(
+            type: "group", accessoryId: nil, accessoryName: nil,
+            characteristicType: nil, comparisonOperator: nil, value: nil,
+            beforeTime: nil, afterTime: nil, beforeEvent: nil, afterEvent: nil,
+            predicateFormat: nil, logicalOperator: op, children: children
+        )
+    }
+
+    private static func unknown(_ predicate: NSPredicate) -> AutomationConditionModel {
+        AutomationConditionModel(
             type: "unknown", accessoryId: nil, accessoryName: nil,
             characteristicType: nil, comparisonOperator: nil, value: nil,
             beforeTime: nil, afterTime: nil, beforeEvent: nil, afterEvent: nil,
             predicateFormat: predicate.predicateFormat
-        )]
+        )
     }
 
-    /// Merge a characteristic identity + value predicate pair into one condition
-    private static func mergeCharacteristicPair(_ a: NSComparisonPredicate, _ b: NSComparisonPredicate) -> AutomationConditionModel? {
-        var charPred: NSComparisonPredicate?
-        var valuePred: NSComparisonPredicate?
+    /// A characteristic condition is an AND of "this characteristic" and "its
+    /// value compares so". One characteristic with several value tests (a range)
+    /// reads as one condition per test. nil when `compound` is anything else.
+    private static func characteristicLeaves(_ compound: NSCompoundPredicate) -> [AutomationConditionModel]? {
+        let comparisons = compound.subpredicates.compactMap { $0 as? NSComparisonPredicate }
+        guard comparisons.count >= 2, comparisons.count == compound.subpredicates.count else { return nil }
+        let identity = comparisons.filter { isKeyPath($0.leftExpression, HMCharacteristicKeyPath) }
+        let tests = comparisons.filter { isKeyPath($0.leftExpression, HMCharacteristicValueKeyPath) }
+        guard identity.count == 1, tests.count == comparisons.count - 1,
+              let characteristic = constant(identity[0].rightExpression) as? HMCharacteristic else { return nil }
+        let accessory = characteristic.service?.accessory
 
-        for pred in [a, b] {
-            if pred.leftExpression.expressionType == .keyPath {
-                if pred.leftExpression.keyPath == HMCharacteristicKeyPath { charPred = pred }
-                else if pred.leftExpression.keyPath == HMCharacteristicValueKeyPath { valuePred = pred }
-            }
+        // A test Homecast has no words for (IN, BETWEEN, ...) is shown as it is,
+        // rather than as an equality it isn't.
+        let readable = tests.compactMap { test -> (String, Any)? in
+            guard let op = mapOperator(test.predicateOperatorType),
+                  let value = constant(test.rightExpression) else { return nil }
+            return (op, value)
         }
+        guard readable.count == tests.count else { return [unknown(compound)] }
 
-        guard let charPred = charPred, let valuePred = valuePred else { return nil }
+        return readable.map { op, value in
+            AutomationConditionModel(
+                type: "characteristic",
+                accessoryId: accessory?.uniqueIdentifier.uuidString,
+                accessoryName: accessory.map { AccessoryModel.userFacingName(of: $0) },
+                characteristicType: CharacteristicMapper.fromHomeKitType(characteristic.characteristicType),
+                comparisonOperator: op,
+                value: JSONValue.from(value),
+                beforeTime: nil, afterTime: nil, beforeEvent: nil, afterEvent: nil,
+                predicateFormat: nil
+            )
+        }
+    }
 
-        let characteristic = charPred.rightExpression.constantValue as? HMCharacteristic
-        let accessory = characteristic?.service?.accessory
+    private static func isKeyPath(_ expression: NSExpression, _ keyPath: String) -> Bool {
+        expression.expressionType == .keyPath && expression.keyPath == keyPath
+    }
 
-        return AutomationConditionModel(
-            type: "characteristic",
-            accessoryId: accessory?.uniqueIdentifier.uuidString,
-            accessoryName: accessory.map { AccessoryModel.userFacingName(of: $0) },
-            characteristicType: characteristic.map { CharacteristicMapper.fromHomeKitType($0.characteristicType) },
-            comparisonOperator: mapOperator(valuePred.predicateOperatorType),
-            value: valuePred.rightExpression.constantValue.map { JSONValue.from($0) },
-            beforeTime: nil, afterTime: nil, beforeEvent: nil, afterEvent: nil,
-            predicateFormat: nil
-        )
+    /// An expression's constant, or nil. `constantValue` raises an Objective-C
+    /// exception on anything but a constant — a sun condition's `now()` is a
+    /// function — so it is only ever asked of a constant.
+    private static func constant(_ expression: NSExpression) -> Any? {
+        expression.expressionType == .constantValue ? expression.constantValue : nil
     }
 
     private static func parseComparison(_ pred: NSComparisonPredicate) -> AutomationConditionModel {
         let left = pred.leftExpression
         let right = pred.rightExpression
 
-        // Time condition: one side is now() function, other is DateComponents
-        if left.expressionType == .function || right.expressionType == .function {
-            let dateComponents: NSDateComponents? =
-                (right.constantValue as? NSDateComponents) ?? (left.constantValue as? NSDateComponents)
-
-            if let dc = dateComponents {
+        // Time condition: `now() < 09:15` is before, `now() > 21:00` after.
+        // Either side may hold now(); the other holds the time of day.
+        if left.expressionType == .function || right.expressionType == .function,
+           let dc = (constant(right) as? NSDateComponents) ?? (constant(left) as? NSDateComponents) {
+            let nowOnLeft = left.expressionType == .function
+            let lessThan = [.lessThan, .lessThanOrEqualTo].contains(pred.predicateOperatorType)
+            let greaterThan = [.greaterThan, .greaterThanOrEqualTo].contains(pred.predicateOperatorType)
+            if lessThan || greaterThan {
                 var timeDict: [String: Int] = [:]
                 if dc.hour != NSDateComponentUndefined { timeDict["hour"] = dc.hour }
                 if dc.minute != NSDateComponentUndefined { timeDict["minute"] = dc.minute }
-
-                let isBefore = pred.predicateOperatorType == .lessThan
+                let isBefore = nowOnLeft ? lessThan : greaterThan
                 return AutomationConditionModel(
                     type: "time", accessoryId: nil, accessoryName: nil,
                     characteristicType: nil, comparisonOperator: nil, value: nil,
@@ -793,22 +883,31 @@ struct AutomationConditionModel {
                     beforeEvent: nil, afterEvent: nil, predicateFormat: nil
                 )
             }
+            return unknown(pred)
         }
 
-        // Significant event: keyPath contains sunrise/sunset
         if left.expressionType == .keyPath {
+            // Significant event: `sunrise <= now()` is after sunrise, `sunset > now()`
+            // before sunset. An offset rides on now() as `now() + <minus the offset>`.
             let kp = left.keyPath.lowercased()
             if kp.contains("sunrise") || kp.contains("sunset") {
                 let event = kp.contains("sunrise") ? "sunrise" : "sunset"
-                // INVERTED: .lessThan means "after" (event < now = event already happened)
                 let isAfter = pred.predicateOperatorType == .lessThan || pred.predicateOperatorType == .lessThanOrEqualTo
+                var offset: Int? = nil
+                if right.expressionType == .function,
+                   let shift = (right.arguments ?? []).compactMap({ constant($0) as? NSDateComponents }).first {
+                    let hours = shift.hour == NSDateComponentUndefined ? 0 : shift.hour
+                    let minutes = shift.minute == NSDateComponentUndefined ? 0 : shift.minute
+                    let total = -(hours * 60 + minutes)
+                    if total != 0 { offset = total }
+                }
                 return AutomationConditionModel(
                     type: "significantEvent", accessoryId: nil, accessoryName: nil,
                     characteristicType: nil, comparisonOperator: nil, value: nil,
                     beforeTime: nil, afterTime: nil,
                     beforeEvent: isAfter ? nil : event,
                     afterEvent: isAfter ? event : nil,
-                    predicateFormat: nil
+                    predicateFormat: nil, offsetMinutes: offset
                 )
             }
 
@@ -824,7 +923,7 @@ struct AutomationConditionModel {
 
             // Standalone characteristic keypath (shouldn't happen outside pair, but handle gracefully)
             if left.keyPath == HMCharacteristicKeyPath {
-                if let char = right.constantValue as? HMCharacteristic {
+                if let char = constant(right) as? HMCharacteristic {
                     let accessory = char.service?.accessory
                     return AutomationConditionModel(
                         type: "characteristic",
@@ -837,28 +936,23 @@ struct AutomationConditionModel {
                     )
                 }
             }
-            if left.keyPath == HMCharacteristicValueKeyPath {
+            if left.keyPath == HMCharacteristicValueKeyPath, let op = mapOperator(pred.predicateOperatorType) {
                 return AutomationConditionModel(
                     type: "characteristic",
                     accessoryId: nil, accessoryName: nil, characteristicType: nil,
-                    comparisonOperator: mapOperator(pred.predicateOperatorType),
-                    value: right.constantValue.map { JSONValue.from($0) },
+                    comparisonOperator: op,
+                    value: constant(right).map { JSONValue.from($0) },
                     beforeTime: nil, afterTime: nil, beforeEvent: nil, afterEvent: nil,
                     predicateFormat: nil
                 )
             }
         }
 
-        // Fallback
-        return AutomationConditionModel(
-            type: "unknown", accessoryId: nil, accessoryName: nil,
-            characteristicType: nil, comparisonOperator: nil, value: nil,
-            beforeTime: nil, afterTime: nil, beforeEvent: nil, afterEvent: nil,
-            predicateFormat: pred.predicateFormat
-        )
+        return unknown(pred)
     }
 
-    private static func mapOperator(_ op: NSComparisonPredicate.Operator) -> String {
+    /// Homecast's name for a comparison, or nil for one it has none for.
+    private static func mapOperator(_ op: NSComparisonPredicate.Operator) -> String? {
         switch op {
         case .equalTo: return "equalTo"
         case .lessThan: return "lessThan"
@@ -866,9 +960,116 @@ struct AutomationConditionModel {
         case .lessThanOrEqualTo: return "lessThanOrEqualTo"
         case .greaterThanOrEqualTo: return "greaterThanOrEqualTo"
         case .notEqualTo: return "notEqualTo"
-        default: return "equalTo"
+        default: return nil
         }
     }
+
+    // MARK: Writing
+
+    /// The predicate for `conditions`, all of which must hold, in exactly the
+    /// shape the read side reports — so a read sent back unchanged is the same
+    /// predicate. Every condition is built or the request is refused: one that
+    /// was skipped would quietly change when the automation runs. (The writer
+    /// this replaced built characteristic equalities only, and skipped the rest.)
+    ///
+    /// `characteristic` builds one characteristic condition, which needs the
+    /// home to find its characteristic.
+    static func predicate(
+        for conditions: [[String: Any]],
+        characteristic: ([String: Any], NSComparisonPredicate.Operator) throws -> NSPredicate
+    ) throws -> NSPredicate? {
+        guard !conditions.isEmpty else { return nil }
+        return combined(.and, try conditions.map { try predicate(for: $0, characteristic: characteristic) })
+    }
+
+    private static func predicate(
+        for params: [String: Any],
+        characteristic: ([String: Any], NSComparisonPredicate.Operator) throws -> NSPredicate
+    ) throws -> NSPredicate {
+        let type = params["type"] as? String ?? ""
+        switch type {
+        case "group":
+            let op = params["operator"] as? String ?? ""
+            guard let children = params["conditions"] as? [[String: Any]], !children.isEmpty else {
+                throw HomeKitError.invalidRequest("A condition group needs at least one condition in \"conditions\"")
+            }
+            let built = try children.map { try predicate(for: $0, characteristic: characteristic) }
+            switch op {
+            case "and": return combined(.and, built)
+            case "or": return combined(.or, built)
+            case "not": return NSCompoundPredicate(notPredicateWithSubpredicate: combined(.or, built))
+            default:
+                throw HomeKitError.invalidRequest("A condition group's operator must be \"and\", \"or\" or \"not\", not \"\(op)\"")
+            }
+
+        case "characteristic":
+            return try characteristic(params, try comparison(params["operator"]))
+
+        case "time":
+            let before = (params["beforeTime"] as? [String: Int]).map(timeOfDay)
+            let after = (params["afterTime"] as? [String: Int]).map(timeOfDay)
+            var parts: [NSPredicate] = []
+            if let after = after { parts.append(HMEventTrigger.predicateForEvaluatingTrigger(occurringAfter: after)) }
+            if let before = before { parts.append(HMEventTrigger.predicateForEvaluatingTrigger(occurringBefore: before)) }
+            guard !parts.isEmpty else {
+                throw HomeKitError.invalidRequest("A time condition needs beforeTime or afterTime ({hour, minute})")
+            }
+            return combined(.and, parts)
+
+        case "significantEvent":
+            let before = params["beforeEvent"] as? String
+            let after = params["afterEvent"] as? String
+            guard (before == nil) != (after == nil),
+                  let event = (before ?? after).flatMap({ HMSignificantEvent(rawValue: $0) }),
+                  event == .sunrise || event == .sunset else {
+                throw HomeKitError.invalidRequest("A significantEvent condition needs one of beforeEvent or afterEvent: \"sunrise\" or \"sunset\"")
+            }
+            var offset: DateComponents? = nil
+            if let minutes = params["offsetMinutes"] as? Int, minutes != 0 {
+                offset = DateComponents(minute: minutes)
+            }
+            let significant = HMSignificantTimeEvent(significantEvent: event, offset: offset)
+            return before != nil
+                ? HMEventTrigger.predicateForEvaluatingTriggerOccurring(beforeSignificantEvent: significant)
+                : HMEventTrigger.predicateForEvaluatingTriggerOccurring(afterSignificantEvent: significant)
+
+        default:
+            // Presence and unrecognised conditions are read as a description,
+            // which is not enough to rebuild them.
+            throw HomeKitError.invalidRequest(
+                "A \(type.isEmpty ? "untyped" : type) condition can't be written from Homecast. " +
+                "Change it in the Apple Home app, or leave the automation's trigger as it is."
+            )
+        }
+    }
+
+    /// `parts` combined, or the one part itself.
+    private static func combined(_ type: NSCompoundPredicate.LogicalType, _ parts: [NSPredicate]) -> NSPredicate {
+        parts.count == 1 ? parts[0] : NSCompoundPredicate(type: type, subpredicates: parts)
+    }
+
+    private static func timeOfDay(_ time: [String: Int]) -> DateComponents {
+        DateComponents(hour: time["hour"], minute: time["minute"])
+    }
+
+    /// A characteristic condition's comparison. Absent means equal. The short
+    /// names are what older versions of the app's editor sent (and this side
+    /// ignored, writing every condition as an equality).
+    private static func comparison(_ raw: Any?) throws -> NSComparisonPredicate.Operator {
+        guard let raw = raw, !(raw is NSNull) else { return .equalTo }
+        switch raw as? String {
+        case "equalTo", "equal": return .equalTo
+        case "notEqualTo": return .notEqualTo
+        case "lessThan", "less": return .lessThan
+        case "greaterThan", "greater": return .greaterThan
+        case "lessThanOrEqualTo": return .lessThanOrEqualTo
+        case "greaterThanOrEqualTo": return .greaterThanOrEqualTo
+        default:
+            throw HomeKitError.invalidRequest("Unknown condition operator: \(raw)")
+        }
+    }
+
+    // MARK: JSON
 
     func toJSON() -> JSONValue {
         var obj: [String: JSONValue] = ["type": .string(type)]
@@ -876,12 +1077,15 @@ struct AutomationConditionModel {
         if let v = accessoryName { obj["accessoryName"] = .string(v) }
         if let v = characteristicType { obj["characteristicType"] = .string(v) }
         if let v = comparisonOperator { obj["operator"] = .string(v) }
+        if let v = logicalOperator { obj["operator"] = .string(v) }
         if let v = value { obj["value"] = v }
         if let v = beforeTime { obj["beforeTime"] = .object(v.mapValues { .int($0) }) }
         if let v = afterTime { obj["afterTime"] = .object(v.mapValues { .int($0) }) }
         if let v = beforeEvent { obj["beforeEvent"] = .string(v) }
         if let v = afterEvent { obj["afterEvent"] = .string(v) }
+        if let v = offsetMinutes { obj["offsetMinutes"] = .int(v) }
         if let v = predicateFormat { obj["predicateFormat"] = .string(v) }
+        if let v = children { obj["conditions"] = .array(v.map { $0.toJSON() }) }
         return .object(obj)
     }
 }
@@ -996,6 +1200,12 @@ struct AutomationTriggerModel {
         if let v = conditions { obj["conditions"] = .array(v.map { $0.toJSON() }) }
         if let v = executeOnce { obj["executeOnce"] = .bool(v) }
         if let v = activationState { obj["activationState"] = .string(v) }
+        // `conditions` is the predicate as it is, groups included, and the write
+        // side builds groups. Relays before this flattened AND, OR and NOT into
+        // one list and wrote every list as an AND, and never sent this: the
+        // cloud and the web refuse to rewrite conditions read without it that
+        // they cannot tell apart (see AutomationConditionModel).
+        obj["conditionGroups"] = .bool(true)
         return .object(obj)
     }
 }
