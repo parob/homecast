@@ -1657,6 +1657,10 @@ struct WebViewContainer: UIViewRepresentable {
         // keeps its own header.
         window.homecastNativeHeaderAvailable = true;
         window.homecastNativeHeaderEnabled = \(AppConfig.nativeHeaderPreview ? "true" : "false");
+        // This build's bar draws Agent's own button when the page asks
+        // (`showAgent`). The page reads this before taking Agent out of its
+        // ⋯ menu; a build without it keeps the menu row.
+        window.homecastNativeHeaderAgent = true;
 
         console.log('[Homecast] iOS app detected - HomeKit local capable');
 
