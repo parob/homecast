@@ -105,6 +105,7 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_homecast._tcp</string>
+		<string>_hap._tcp</string>
 	</array>
 	<key>NSHomeKitUsageDescription</key>
 	<string>Homecast needs access to your HomeKit accessories to allow remote control from the web portal.</string>

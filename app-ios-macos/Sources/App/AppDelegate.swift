@@ -66,6 +66,12 @@ class AppDelegate: NSObject, UIApplicationDelegate, ObservableObject {
 
         // Load menu bar plugin on Mac
         #if targetEnvironment(macCatalyst)
+        // A virtual camera that was on stays on across launches: the home
+        // shows it as "No Response" for as long as nothing is serving it.
+        // Never on a relay Homecast operates, which is not in the house.
+        if !AppConfig.cameraEngineEnabled {
+            VirtualCameraManager.shared.startIfEnabled()
+        }
         loadMenuBarPlugin()
 
         // Keep the local server alive without depending on a wake notification.

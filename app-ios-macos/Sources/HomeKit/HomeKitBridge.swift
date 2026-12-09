@@ -470,6 +470,25 @@ class HomeKitBridge: NSObject, ObservableObject, HomeKitManagerDelegate {
         case "observe.reset":
             return resetObservationTimeout()
 
+        // MARK: Virtual cameras (a Mac on the home's own network only)
+        case "virtualCamera.status", "virtualCamera.set", "virtualCamera.forgetHome":
+            #if targetEnvironment(macCatalyst)
+            // The home's hub reaches accessories only on its own network, so a
+            // camera hosted by a relay Homecast operates elsewhere could be
+            // added and would then never answer. That Mac says it cannot.
+            guard !AppConfig.cameraEngineEnabled else { return ["supported": false] }
+            switch method {
+            case "virtualCamera.set":
+                return VirtualCameraManager.shared.setEnabled(payload["enabled"] as? Bool ?? false)
+            case "virtualCamera.forgetHome":
+                return VirtualCameraManager.shared.forgetHome()
+            default:
+                return VirtualCameraManager.shared.status()
+            }
+            #else
+            return ["supported": false]
+            #endif
+
         // MARK: Cameras (cloud-managed relay only)
         case "camera.engine.set":
             // The web app's verdict on this Mac — see AppConfig.cameraEngineEnabled.

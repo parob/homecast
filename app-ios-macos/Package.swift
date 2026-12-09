@@ -1,7 +1,8 @@
 // swift-tools-version: 5.9
 import PackageDescription
 
-// Small, framework-free camera rules can run in CI without HomeKit hardware.
+// Framework-free pieces that can run in CI without HomeKit hardware: the
+// camera rules, and the accessory server behind virtual cameras.
 // The app also compiles these sources directly in its Xcode target.
 let package = Package(
     name: "HomecastCameraCore",
@@ -9,5 +10,7 @@ let package = Package(
     targets: [
         .target(name: "CameraCore", path: "Sources/CameraCore"),
         .testTarget(name: "CameraCoreTests", dependencies: ["CameraCore"], path: "Tests/CameraCoreTests"),
+        .target(name: "VirtualCameraCore", path: "Sources/VirtualCamera"),
+        .testTarget(name: "VirtualCameraTests", dependencies: ["VirtualCameraCore"], path: "Tests/VirtualCameraTests"),
     ]
 )
