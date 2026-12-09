@@ -123,7 +123,7 @@ final class AppleHomeAnnouncer {
     }
 }
 
-#if !targetEnvironment(macCatalyst)
+#if os(iOS) && !targetEnvironment(macCatalyst)
 /// Opens Apple's own Add Accessory sheet over Homecast, on an iPhone or iPad.
 ///
 /// Apple does not let an app hand a setup code to its screens (that is

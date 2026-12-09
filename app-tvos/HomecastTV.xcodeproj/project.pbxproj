@@ -1,0 +1,217 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B10000000000000000000001 /* HomecastTVApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000001 /* HomecastTVApp.swift */; };
+		B10000000000000000000002 /* Keeper.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* Keeper.swift */; };
+		B10000000000000000000003 /* Bridges.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000003 /* Bridges.swift */; };
+		B10000000000000000000004 /* Announcement.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000004 /* Announcement.swift */; };
+		B10000000000000000000005 /* Log.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000005 /* Log.swift */; };
+		B10000000000000000000006 /* AppleHomeAnnouncer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000006 /* AppleHomeAnnouncer.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		A10000000000000000000001 /* HomecastTVApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HomecastTVApp.swift; path = "Sources/HomecastTVApp.swift"; sourceTree = "<group>"; };
+		A10000000000000000000002 /* Keeper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Keeper.swift; path = "Sources/Keeper.swift"; sourceTree = "<group>"; };
+		A10000000000000000000003 /* Bridges.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Bridges.swift; path = "Sources/Bridges.swift"; sourceTree = "<group>"; };
+		A10000000000000000000004 /* Announcement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Announcement.swift; path = "Sources/Announcement.swift"; sourceTree = "<group>"; };
+		A10000000000000000000005 /* Log.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Log.swift; path = "Sources/Log.swift"; sourceTree = "<group>"; };
+		A10000000000000000000006 /* AppleHomeAnnouncer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppleHomeAnnouncer.swift; path = "../app-ios-macos/Sources/Server/AppleHomeAnnouncer.swift"; sourceTree = "<group>"; };
+		A10000000000000000000010 /* Homecast.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Homecast.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000011 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A10000000000000000000012 /* HomecastTV.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = HomecastTV.entitlements; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		D10000000000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		E10000000000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000001 /* HomecastTVApp.swift */,
+				A10000000000000000000002 /* Keeper.swift */,
+				A10000000000000000000003 /* Bridges.swift */,
+				A10000000000000000000004 /* Announcement.swift */,
+				A10000000000000000000005 /* Log.swift */,
+				A10000000000000000000006 /* AppleHomeAnnouncer.swift */,
+				A10000000000000000000011 /* Info.plist */,
+				A10000000000000000000012 /* HomecastTV.entitlements */,
+				E10000000000000000000002 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		E10000000000000000000002 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000010 /* Homecast.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		F10000000000000000000001 /* HomecastTV */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F10000000000000000000003 /* Build configuration list for PBXNativeTarget "HomecastTV" */;
+			buildPhases = (
+				D10000000000000000000002 /* Sources */,
+				D10000000000000000000001 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = HomecastTV;
+			productName = HomecastTV;
+			productReference = A10000000000000000000010 /* Homecast.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		F10000000000000000000002 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = F10000000000000000000004 /* Build configuration list for PBXProject "HomecastTV" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = E10000000000000000000001;
+			productRefGroup = E10000000000000000000002 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				F10000000000000000000001 /* HomecastTV */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		D10000000000000000000002 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B10000000000000000000001 /* HomecastTVApp.swift in Sources */,
+				B10000000000000000000002 /* Keeper.swift in Sources */,
+				B10000000000000000000003 /* Bridges.swift in Sources */,
+				B10000000000000000000004 /* Announcement.swift in Sources */,
+				B10000000000000000000005 /* Log.swift in Sources */,
+				B10000000000000000000006 /* AppleHomeAnnouncer.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		C10000000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = HomecastTV.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 3HMH4559WD;
+				ENABLE_TESTABILITY = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 1.0.0;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = cloud.homecast.tv;
+				PRODUCT_NAME = Homecast;
+				SDKROOT = appletvos;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 3;
+				TVOS_DEPLOYMENT_TARGET = 17.0;
+			};
+			name = Debug;
+		};
+		C10000000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = HomecastTV.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 3HMH4559WD;
+				ENABLE_TESTABILITY = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 1.0.0;
+				ONLY_ACTIVE_ARCH = NO;
+				PRODUCT_BUNDLE_IDENTIFIER = cloud.homecast.tv;
+				PRODUCT_NAME = Homecast;
+				SDKROOT = appletvos;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 3;
+				TVOS_DEPLOYMENT_TARGET = 17.0;
+			};
+			name = Release;
+		};
+		C10000000000000000000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = appletvos;
+				TVOS_DEPLOYMENT_TARGET = 17.0;
+			};
+			name = Debug;
+		};
+		C10000000000000000000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = appletvos;
+				TVOS_DEPLOYMENT_TARGET = 17.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		F10000000000000000000003 /* Build configuration list for PBXNativeTarget "HomecastTV" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C10000000000000000000001 /* Debug */,
+				C10000000000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F10000000000000000000004 /* Build configuration list for PBXProject "HomecastTV" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C10000000000000000000003 /* Debug */,
+				C10000000000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = F10000000000000000000002 /* Project object */;
+}
