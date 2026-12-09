@@ -1539,7 +1539,8 @@ standby that takes over is the same accessory to Apple.
   the bridge listens on nothing, dials out to the **front door** (a public address, one
   port per home), leaves spare connections waiting there, and serves whichever hub the
   front door joins to one. Only the announcement happens in the house, made by the
-  Homecast app on an iPhone, iPad or Apple TV there.
+  Homecast app on an iPhone or iPad there. (An Apple TV app that does the same with no
+  sign-in is parked on the branch `feat/apple-home-tv`.)
 
 Measured with real home hubs in two households (December 2026): a hub finds the bridge
 from an iPhone app's announcement alone, within a second of it being added; held at the
@@ -1590,15 +1591,14 @@ cannot fill in. Apple warns that the accessory is uncertified.
 | `Sources/Server/AppleHomeManager.swift` | One bridge per home: told what to host, reports how it stands |
 | `Sources/Server/AppleHomeAnnouncer.swift` | The announcement made on a bridge's behalf; Apple's sheet |
 | `scripts/virtual-camera/main.swift` | Command-line harness built from the same files (`HOMECAST_FRONT_DOOR` hosts through a front door) |
-| `app-tvos/` | Homecast for Apple TV: announces a home's bridge; no sign-in |
 
 Bridge methods: `appleHome.serveAll|serve|stop|setThings|setValue|setPicture|setOwnSerials|status`
 (a relay hosting), `appleHome.announce|stopAnnouncing|addAccessory` (a device in the
 house). Events: `appleHome.changed`, `appleHome.write`.
 
 Not yet tried on real devices: hosting from inside the app (every measurement used the
-harness), Apple's sheet opened from inside Homecast, the app woken by a push to announce,
-and the Apple TV app.
+harness), Apple's sheet opened from inside Homecast, and the app woken by a push to
+announce.
 
 ### One bridge, many accessories (measured 2026-12-05)
 
