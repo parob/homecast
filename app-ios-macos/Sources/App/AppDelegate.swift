@@ -66,12 +66,10 @@ class AppDelegate: NSObject, UIApplicationDelegate, ObservableObject {
 
         // Load menu bar plugin on Mac
         #if targetEnvironment(macCatalyst)
-        // A virtual camera that was on stays on across launches: the home
-        // shows it as "No Response" for as long as nothing is serving it.
-        // Never on a relay Homecast operates, which is not in the house.
-        if !AppConfig.cameraEngineEnabled {
-            VirtualCameraManager.shared.startIfEnabled()
-        }
+        // An Apple Home bridge this Mac was hosting is hosted again at once,
+        // before the web app has loaded: the home shows "No Response" for as
+        // long as nothing is serving it.
+        AppleHomeManager.shared.resume()
         loadMenuBarPlugin()
 
         // Keep the local server alive without depending on a wake notification.
@@ -355,7 +353,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, ObservableObject {
     }
 
     @objc func accessoryCounts() -> [NSNumber] {
-        return homeKitManager?.homes.map { NSNumber(value: $0.accessories.count) } ?? []
+        return homeKitManager?.homes.map { NSNumber(value: $0.listedAccessories.count) } ?? []
     }
 
     @objc func isConnectedToRelay() -> NSNumber {

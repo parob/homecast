@@ -185,7 +185,7 @@ final class HAPAccessoryServer {
     /// Whether the bridge is serving. The listener used to stand for this, but
     /// a bridge behind the front door has no listener.
     private var running = false
-    let frontDoor: HAPFrontDoor?
+    private(set) var frontDoor: HAPFrontDoor?
     private var dialing = 0
     private var topUp: DispatchWorkItem?
     private var spareTimer: DispatchSourceTimer?
@@ -400,6 +400,16 @@ final class HAPAccessoryServer {
             listener = nil
             for connection in connections.values { connection.network.cancel() }
             connections.removeAll()
+        }
+    }
+
+    /// A new pass for the same front door. A pass runs out; the server hands
+    /// over a fresh one every time the relay connects, and it is used for the
+    /// connections dialled from then on. Those already waiting are untouched.
+    func renew(pass: String) {
+        queue.sync {
+            guard frontDoor != nil else { return }
+            frontDoor?.pass = pass
         }
     }
 

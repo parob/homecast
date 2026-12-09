@@ -149,6 +149,8 @@ class HomeKitBridge: NSObject, ObservableObject, HomeKitManagerDelegate {
     init(homeKitManager: HomeKitManager) {
         self.homeKitManager = homeKitManager
         super.init()
+        // What a hosted Apple Home bridge has to say reaches the web app as events.
+        AppleHomeManager.shared.push = { [weak self] type, payload in self?.pushEvent(type: type, payload: payload) }
         homeKitManager.delegate = self
     }
 
@@ -470,20 +472,61 @@ class HomeKitBridge: NSObject, ObservableObject, HomeKitManagerDelegate {
         case "observe.reset":
             return resetObservationTimeout()
 
-        // MARK: Virtual cameras (a Mac on the home's own network only)
-        case "virtualCamera.status", "virtualCamera.set", "virtualCamera.forgetHome":
+        // MARK: Apple Home (saying where a bridge is, from inside the house; see AppleHomeAnnouncer)
+        case "appleHome.announce":
+            return AppleHomeAnnouncer.shared.announce(
+                name: payload["name"] as? String ?? "Homecast",
+                host: payload["host"] as? String ?? "",
+                port: (payload["port"] as? NSNumber)?.intValue ?? 0,
+                txt: payload["txt"] as? [String: String] ?? [:],
+                seconds: (payload["seconds"] as? NSNumber)?.doubleValue ?? 30)
+        case "appleHome.stopAnnouncing":
+            AppleHomeAnnouncer.shared.stop()
+            return ["announcing": false]
+        case "appleHome.announcing":
+            return AppleHomeAnnouncer.shared.status()
+        case "appleHome.addAccessory":
+            // Apple's own Add Accessory sheet, opened over Homecast so that
+            // Homecast stays in front and goes on announcing while it is used.
             #if targetEnvironment(macCatalyst)
-            // The home's hub reaches accessories only on its own network, so a
-            // camera hosted by a relay Homecast operates elsewhere could be
-            // added and would then never answer. That Mac says it cannot.
-            guard !AppConfig.cameraEngineEnabled else { return ["supported": false] }
+            return ["added": false, "cancelled": false, "error": "Adding to Apple Home is done on an iPhone or iPad."]
+            #else
+            let home = (payload["homeId"] as? String).flatMap { UUID(uuidString: $0) }
+            return await withCheckedContinuation { continuation in
+                AppleHomeAccessorySetup.open(homeIdentifier: home) { continuation.resume(returning: $0) }
+            }
+            #endif
+
+        // MARK: Apple Home (the bridges this Mac hosts; see AppleHomeManager)
+        case "appleHome.status", "appleHome.serveAll", "appleHome.serve", "appleHome.stop", "appleHome.forgetHome",
+             "appleHome.setThings", "appleHome.setValue", "appleHome.setPicture", "appleHome.setOwnSerials":
+            // Which accessories are Homecast's own matters to anything that
+            // reads a home, so the phone is told too. Hosting is the Mac's.
+            if method == "appleHome.setOwnSerials" {
+                AppleHomeManager.shared.setOwnSerials(payload["serials"] as? [String] ?? [])
+                return ["ok": true]
+            }
+            #if targetEnvironment(macCatalyst)
+            let manager = AppleHomeManager.shared
+            let homeId = payload["homeId"] as? String ?? ""
             switch method {
-            case "virtualCamera.set":
-                return VirtualCameraManager.shared.setEnabled(payload["enabled"] as? Bool ?? false)
-            case "virtualCamera.forgetHome":
-                return VirtualCameraManager.shared.forgetHome()
+            case "appleHome.serveAll":
+                return manager.serveAll(payload["bridges"] as? [[String: Any]] ?? [], ownSerials: payload["ownSerials"] as? [String] ?? [])
+            case "appleHome.serve":
+                return manager.serve(payload)
+            case "appleHome.stop":
+                return manager.stop(homeId: homeId)
+            case "appleHome.forgetHome":
+                return manager.forgetHome(homeId: homeId)
+            case "appleHome.setThings":
+                return manager.setThings(homeId: homeId, things: payload["things"] as? [[String: Any]] ?? [])
+            case "appleHome.setValue":
+                return manager.setValue(homeId: homeId, id: payload["id"] as? String ?? "", value: payload["value"] ?? NSNull())
+            case "appleHome.setPicture":
+                return manager.setPicture(homeId: homeId, id: payload["id"] as? String ?? "",
+                                          picture: payload["picture"] as? String, glance: payload["glance"] as? String)
             default:
-                return VirtualCameraManager.shared.status()
+                return manager.status(homeId: payload["homeId"] as? String)
             }
             #else
             return ["supported": false]

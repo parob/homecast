@@ -523,3 +523,26 @@ final class FrontDoorTests: XCTestCase {
         wait(for: [answered, replaced], timeout: 10)
     }
 }
+
+final class AppleHomeOwnRuleTests: XCTestCase {
+    func testHomecastsOwnAccessoriesAreKnownByTheirSerialNumber() {
+        let serials: Set<String> = ["E0990D03E488"]
+        XCTAssertTrue(AppleHomeOwnRule.isOwn(manufacturer: "Homecast", model: "Homecast Bridge", serial: "E0990D03E488", serials: serials))
+        XCTAssertTrue(AppleHomeOwnRule.isOwn(manufacturer: "Homecast", model: "Virtual Switch", serial: "E0990D03E488-3", serials: serials))
+        // Another maker's accessory, and one whose serial merely begins the same way.
+        XCTAssertFalse(AppleHomeOwnRule.isOwn(manufacturer: "Eve", model: "Eve Energy", serial: "QV12K1A01234", serials: serials))
+        XCTAssertFalse(AppleHomeOwnRule.isOwn(manufacturer: "Other", model: "Thing", serial: "E0990D03E4889", serials: serials))
+    }
+
+    func testBeforeTheSerialHasBeenReadWhatTheAccessorySaysAboutItselfIsEnough() {
+        XCTAssertTrue(AppleHomeOwnRule.isOwn(manufacturer: "Homecast", model: "Virtual Camera", serial: nil, serials: []))
+        XCTAssertTrue(AppleHomeOwnRule.isOwn(manufacturer: "Homecast", model: "Homecast Bridge", serial: "", serials: ["AA"]))
+        XCTAssertFalse(AppleHomeOwnRule.isOwn(manufacturer: "Philips", model: "Virtual Camera", serial: nil, serials: []))
+        XCTAssertFalse(AppleHomeOwnRule.isOwn(manufacturer: "Homecast", model: nil, serial: nil, serials: []))
+    }
+
+    func testABridgeHomecastDoesNotKnowOfIsStillRecognisedWhileNoSerialsAreKnown() {
+        // No list yet (the relay has just started): fall back on what it says it is.
+        XCTAssertTrue(AppleHomeOwnRule.isOwn(manufacturer: "Homecast", model: "Virtual Switch", serial: "AABBCCDDEEFF-2", serials: []))
+    }
+}

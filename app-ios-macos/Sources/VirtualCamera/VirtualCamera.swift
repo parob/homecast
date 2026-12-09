@@ -315,6 +315,7 @@ final class VirtualBridge: HAPAccessoryServerDelegate {
     /// What to announce for Apple Home to find the bridge.
     var announcement: HAPAnnouncement { server.announcement }
     var frontDoor: HAPFrontDoor? { server.frontDoor }
+    func renew(pass: String) { server.renew(pass: pass) }
 
     func start() throws { try server.start() }
     func stop() { server.stop() }

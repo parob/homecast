@@ -1,6 +1,13 @@
-// EXPERIMENT, harness only: answers Apple Home's request for live video with a
-// camera's still picture sent as very slow H.264, so that opening a tile shows
-// the picture instead of failing. Nothing in the app uses this.
+// Answers Apple Home's request for live video with a tile's picture sent as
+// very slow H.264, so that opening a tile plays it instead of failing. Without
+// this an opened tile is declined, and the Home app says the camera is in use.
+//
+// Where the video goes depends on where the bridge is. In the house it is sent
+// straight to the address the home gives. Behind the front door that address
+// is a private one that cannot be reached, so the home is told to send to the
+// front door instead, and the video goes back to wherever the home's first
+// packet came from: both a phone and a home hub send one before any video has
+// reached them (measured 2026-12-06). See `FrontDoorMedia`.
 //
 // What it is: SetupEndpoints/SelectedRTPStreamConfiguration handling, a
 // VideoToolbox encoder fed the same JPEG the tile shows, RTP packetisation
@@ -13,6 +20,7 @@ import CoreVideo
 import CryptoKit
 import Foundation
 import ImageIO
+import Network
 import VideoToolbox
 
 // MARK: SRTP
@@ -124,6 +132,15 @@ final class LiveStillStreamer: VirtualCameraStreamer {
 
     fileprivate var socket: Int32 = -1
     private var spare: Int32 = -1
+    /// Where the bridge is reached when it is not in the house, and the shared
+    /// connection video travels over in that case.
+    private let frontDoor: HAPFrontDoor?
+    private var media: FrontDoorMedia?
+    /// Who the video goes to through the front door: whoever's first packet
+    /// passed this stream's own check. Nil until one has.
+    private var viewer: FrontDoorMedia.Address?
+    /// Set by the self-test so packets can be made with nowhere to send them.
+    fileprivate var discarding = false
     fileprivate var srtp: SRTP?
     private var session = Data()
     private let ssrc = UInt32.random(in: 1 ... 0x7FFF_FFFF)
@@ -148,10 +165,13 @@ final class LiveStillStreamer: VirtualCameraStreamer {
     private var started = Date()
     private let framesPerSecond = 4
 
-    init(source: VirtualCameraSource, log: @escaping (String) -> Void) {
+    init(source: VirtualCameraSource, frontDoor: HAPFrontDoor? = nil, log: @escaping (String) -> Void) {
         self.source = source
+        self.frontDoor = frontDoor
         self.log = log
     }
+
+    private var ready: Bool { socket >= 0 || media != nil || discarding }
 
     // The home says where it will listen and which keys to use; we say where we send from.
     func setUp(_ request: Data) -> Data? {
@@ -166,15 +186,32 @@ final class LiveStillStreamer: VirtualCameraStreamer {
             guard video.byte(1) == 0, let key = video[2], let salt = video[3], key.count == 16, salt.count == 14 else {
                 log("live: the home asked for a cipher this cannot do"); return nil
             }
-            guard let (opened, local, localPort) = LiveStillStreamer.connect(host: host, port: port, v6: isV6) else {
-                log("live: could not open a route to the controller (\(isV6 ? "IPv6" : "IPv4"))"); return nil
+            let local: String, localPort: UInt16
+            if let door = frontDoor {
+                // Not in the house. The address the home gave is private and
+                // cannot be reached from here; it is told the front door's, and
+                // the video follows its first packet back.
+                guard !isV6 else { log("live: the front door carries IPv4 only"); return nil }
+                srtp = SRTP(masterKey: key, masterSalt: salt)
+                session = id
+                viewer = nil
+                let shared = FrontDoorMedia.shared(for: door)
+                media = shared
+                shared.listen(self) { [weak self] data, from in self?.queue.async { self?.heard(data, from: from) } }
+                (local, localPort) = (door.host, door.publicPort)
+                log("live: set up through the front door; the home was told to send to port \(localPort)")
+            } else {
+                guard let (opened, address, sendingFrom) = LiveStillStreamer.connect(host: host, port: port, v6: isV6) else {
+                    log("live: could not open a route to the controller (\(isV6 ? "IPv6" : "IPv4"))"); return nil
+                }
+                socket = opened
+                spare = Darwin.socket(isV6 ? AF_INET6 : AF_INET, SOCK_DGRAM, 0)       // an audio port nobody uses
+                srtp = SRTP(masterKey: key, masterSalt: salt)
+                session = id
+                listen()
+                (local, localPort) = (address, sendingFrom)
+                log("live: set up for a controller on \(isV6 ? "IPv6" : "IPv4") port \(port); sending from port \(localPort)")
             }
-            socket = opened
-            spare = Darwin.socket(isV6 ? AF_INET6 : AF_INET, SOCK_DGRAM, 0)       // an audio port nobody uses
-            srtp = SRTP(masterKey: key, masterSalt: salt)
-            session = id
-            listen()
-            log("live: set up for a controller on \(isV6 ? "IPv6" : "IPv4") port \(port); sending from port \(localPort)")
 
             func le16(_ value: UInt16) -> Data { Data([UInt8(value & 0xFF), UInt8(value >> 8)]) }
             func le32(_ value: UInt32) -> Data { Data([UInt8(value & 0xFF), UInt8((value >> 8) & 0xFF), UInt8((value >> 16) & 0xFF), UInt8(value >> 24)]) }
@@ -272,10 +309,29 @@ final class LiveStillStreamer: VirtualCameraStreamer {
             var buffer = [UInt8](repeating: 0, count: 2048)
             let count = recv(descriptor, &buffer, buffer.count, 0)
             guard count > 0, let self else { return }
-            self.heard += 1
-            self.lastHeard = Date()
+            self.heard(Data(buffer[0 ..< count]), from: nil)
+        }
+        reading.resume()
+        reader = reading
+    }
+
+    /// Something arrived for this stream. Through the front door it may be
+    /// from anyone at all, so it counts only if it passes the stream's own
+    /// check; the first that does says where the video is to go.
+    private func heard(_ packet: Data, from: FrontDoorMedia.Address?) {
+        guard let opened = srtp?.open(rtcp: packet) else {
+            if from == nil { heard += 1; unreadable += 1 }
+            return
+        }
+        heard += 1
+        lastHeard = Date()
+        if let from, from != viewer {
+            viewer = from
+            log("live: the home is listening; sending through the front door")
+        }
+        do {
             // The controller's receiver report says how much of what we sent it has accepted.
-            guard let report = self.srtp?.open(rtcp: Data(buffer[0 ..< count])) else { self.unreadable += 1; return }
+            let report = opened
             let bytes = [UInt8](report)
             var offset = 0
             while offset + 8 <= bytes.count {                               // a compound packet: walk its parts
@@ -296,14 +352,22 @@ final class LiveStillStreamer: VirtualCameraStreamer {
                 offset += (words + 1) * 4
             }
         }
-        reading.resume()
-        reader = reading
+    }
+
+    /// Send one packet to whoever is watching, by whichever route this stream uses.
+    private func emit(_ packet: Data) {
+        if let media {
+            guard let viewer else { return }        // nobody has spoken yet: nowhere to send
+            media.send(packet, to: viewer)
+        } else if socket >= 0 {
+            _ = packet.withUnsafeBytes { Darwin.send(socket, $0.baseAddress, packet.count, 0) }
+        }
     }
 
     // MARK: Encoding and sending
 
     fileprivate func startLocked() {
-        guard socket >= 0, srtp != nil else { return }
+        guard ready, srtp != nil else { return }
         started = Date(); lastHeard = Date(); frame = 0; packets = 0; octets = 0; heard = 0
         unreadable = 0; reports = 0; reportedLost = 0; reportedHighest = 0; firstSequence = sequence
         // Each stream has new keys and the home counts its wraps from nought, so ours must too:
@@ -337,6 +401,9 @@ final class LiveStillStreamer: VirtualCameraStreamer {
         encoder = nil
         if socket >= 0 { close(socket); socket = -1 }
         if spare >= 0 { close(spare); spare = -1 }
+        media?.stopListening(self)
+        media = nil
+        viewer = nil
         srtp = nil
     }
 
@@ -391,7 +458,7 @@ final class LiveStillStreamer: VirtualCameraStreamer {
     }
 
     private func send(_ sample: CMSampleBuffer, frame number: Int) {
-        guard socket >= 0, let block = CMSampleBufferGetDataBuffer(sample) else { return }
+        guard ready, let block = CMSampleBufferGetDataBuffer(sample) else { return }
         var units: [Data] = []
         let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[CFString: Any]]
         let isKey = !((attachments?.first?[kCMSampleAttachmentKey_NotSync] as? Bool) ?? false)
@@ -446,7 +513,7 @@ final class LiveStillStreamer: VirtualCameraStreamer {
         header.append(contentsOf: [UInt8(timestamp >> 24), UInt8((timestamp >> 16) & 0xFF), UInt8((timestamp >> 8) & 0xFF), UInt8(timestamp & 0xFF)])
         header.append(contentsOf: [UInt8(ssrc >> 24), UInt8((ssrc >> 16) & 0xFF), UInt8((ssrc >> 8) & 0xFF), UInt8(ssrc & 0xFF)])
         let protected = srtp.protect(rtp: header + payload, ssrc: ssrc, sequence: sequence, rollover: rollover)
-        _ = protected.withUnsafeBytes { Darwin.send(socket, $0.baseAddress, protected.count, 0) }
+        emit(protected)
         packets &+= 1; octets &+= UInt32(payload.count)
         if sequence == UInt16.max { rollover &+= 1 }
         sequence &+= 1
@@ -457,7 +524,7 @@ final class LiveStillStreamer: VirtualCameraStreamer {
 
     /// A sender report, so the home knows the stream is alive between frames.
     private func report() {
-        guard let srtp, socket >= 0 else { return }
+        guard let srtp, ready else { return }
         let now = Date().timeIntervalSince1970 + 2_208_988_800
         let seconds = UInt32(now), fraction = UInt32((now - floor(now)) * 4_294_967_296)
         var body = Data([0x80, 200, 0, 6])
@@ -466,10 +533,142 @@ final class LiveStillStreamer: VirtualCameraStreamer {
         }
         let protected = srtp.protect(rtcp: body, ssrc: ssrc, index: rtcpIndex)
         rtcpIndex += 1
-        _ = protected.withUnsafeBytes { Darwin.send(socket, $0.baseAddress, protected.count, 0) }
+        emit(protected)
     }
 }
 
+
+// MARK: Video through the front door
+
+/// The one connection a bridge's video travels over when the bridge is not in
+/// the house. The front door turns each packet the home sends to the bridge's
+/// port into a frame on this connection, saying who sent it, and sends each
+/// frame from here to the address it names. Every tile on the bridge shares
+/// it: the front door keeps one per bridge.
+///
+/// A frame is `D`, a two-byte length, four bytes of address, two of port, and
+/// the packet.
+final class FrontDoorMedia {
+    struct Address: Equatable {
+        var host: [UInt8]       // four bytes
+        var port: UInt16
+    }
+
+    private static var open: [String: FrontDoorMedia] = [:]
+    private static let lock = NSLock()
+
+    static func shared(for door: HAPFrontDoor) -> FrontDoorMedia {
+        lock.lock()
+        defer { lock.unlock() }
+        let key = "\(door.host):\(door.controlPort):\(door.publicPort)"
+        if let existing = open[key] {
+            existing.door = door            // a newer pass
+            return existing
+        }
+        let made = FrontDoorMedia(door)
+        open[key] = made
+        return made
+    }
+
+    private var door: HAPFrontDoor
+    private let queue = DispatchQueue(label: "cloud.homecast.front-door-media")
+    private var connection: NWConnection?
+    private var joined = false
+    private var listeners: [ObjectIdentifier: (Data, Address) -> Void] = [:]
+    private var buffer = Data()
+
+    private init(_ door: HAPFrontDoor) { self.door = door }
+
+    func listen(_ owner: AnyObject, _ handler: @escaping (Data, Address) -> Void) {
+        queue.async {
+            self.listeners[ObjectIdentifier(owner)] = handler
+            self.dialIfNeeded()
+        }
+    }
+
+    func stopListening(_ owner: AnyObject) {
+        queue.async {
+            self.listeners[ObjectIdentifier(owner)] = nil
+            if self.listeners.isEmpty {
+                self.connection?.cancel()
+                self.connection = nil
+                self.joined = false
+            }
+        }
+    }
+
+    func send(_ packet: Data, to address: Address) {
+        queue.async {
+            guard self.joined, let connection = self.connection, address.host.count == 4 else { return }
+            let length = UInt16(6 + packet.count)
+            var frame = Data([0x44, UInt8(length >> 8), UInt8(length & 0xFF)])
+            frame.append(contentsOf: address.host)
+            frame.append(contentsOf: [UInt8(address.port >> 8), UInt8(address.port & 0xFF)])
+            frame.append(packet)
+            connection.send(content: frame, completion: .contentProcessed { _ in })
+        }
+    }
+
+    private func dialIfNeeded() {
+        guard connection == nil, !listeners.isEmpty, let port = NWEndpoint.Port(rawValue: door.controlPort) else { return }
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        let dialled = NWConnection(host: NWEndpoint.Host(door.host), port: port, using: NWParameters(tls: nil, tcp: tcp))
+        connection = dialled
+        joined = false
+        buffer = Data()
+        dialled.stateUpdateHandler = { [weak self, weak dialled] state in
+            guard let self, let dialled, self.connection === dialled else { return }
+            switch state {
+            case .ready:
+                let hello = (try? JSONSerialization.data(withJSONObject: ["pass": self.door.pass, "kind": "media"])) ?? Data()
+                dialled.send(content: hello + Data("\n".utf8), completion: .contentProcessed { _ in })
+                self.receive(dialled)
+            case .failed, .cancelled:
+                self.connection = nil
+                self.joined = false
+                // A stream is waiting on it: try again shortly.
+                self.queue.asyncAfter(deadline: .now() + 1) { self.dialIfNeeded() }
+            default:
+                break
+            }
+        }
+        dialled.start(queue: queue)
+    }
+
+    private func receive(_ dialled: NWConnection) {
+        dialled.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self, weak dialled] data, _, complete, error in
+            guard let self, let dialled, self.connection === dialled else { return }
+            if let data { self.buffer.append(data) }
+            self.drain()
+            if complete || error != nil { dialled.cancel() } else { self.receive(dialled) }
+        }
+    }
+
+    private func drain() {
+        if !joined {
+            // First, the front door's answer to the hello: one line.
+            guard let end = buffer.firstIndex(of: 0x0A) else { return }
+            let line = Data(buffer[buffer.startIndex ..< end])
+            buffer = Data(buffer[(end + 1)...])
+            let answer = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
+            guard answer?["ok"] as? Bool == true else { connection?.cancel(); return }
+            joined = true
+        }
+        while buffer.count >= 3 {
+            let bytes = [UInt8](buffer.prefix(3))
+            let length = Int(bytes[1]) << 8 | Int(bytes[2])
+            guard buffer.count >= 3 + length else { return }
+            let body = [UInt8](buffer.dropFirst(3).prefix(length))
+            buffer = Data(buffer.dropFirst(3 + length))
+            guard bytes[0] == 0x44, length >= 6 else { continue }
+            let from = Address(host: Array(body[0 ..< 4]), port: UInt16(body[4]) << 8 | UInt16(body[5]))
+            let packet = Data(body[6...])
+            // Every stream is offered it; the one whose keys it was sealed with takes it.
+            for handler in listeners.values { handler(packet, from) }
+        }
+    }
+}
 
 // MARK: Self-test
 

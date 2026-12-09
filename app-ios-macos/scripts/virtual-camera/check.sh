@@ -12,7 +12,7 @@ SOURCES=../../Sources/VirtualCamera
 WORK="$(mktemp -d)"
 trap 'kill "${SERVER:-0}" 2>/dev/null || true; rm -rf "$WORK"' EXIT
 
-xcrun swiftc -O -o "$WORK/harness" "$SOURCES"/*.swift LiveStill.swift main.swift
+xcrun swiftc -O -o "$WORK/harness" "$SOURCES"/*.swift main.swift
 # The live-video experiment (LiveStill.swift): its keys against RFC 3711, and a
 # picture encoded, packetised, reassembled and decoded again.
 "$WORK/harness" "$WORK/state" --srtp-self-test

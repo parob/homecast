@@ -307,3 +307,33 @@ final class AppleHomeItems {
         }
     }
 }
+
+// MARK: - Recognising Homecast's own accessories
+
+/// Whether an accessory in a home is one of Homecast's own, come back from
+/// Apple.
+///
+/// Once a bridge is in a home, the relay sees its tiles as cameras and its
+/// switches as accessories like any others. Listed, a virtual switch shows
+/// twice in Homecast, a tile turns up in Cameras and is captured from Apple
+/// (which asks the hub, which asks Homecast for a picture it drew), and a
+/// write can echo. So they are left out of everything the relay reads.
+///
+/// The serial number decides: every accessory on a bridge carries one that
+/// starts with the bridge's, and Homecast knows the serials of its own
+/// bridges. A home reads an accessory's serial some time after it lists the
+/// accessory, so until then what the accessory says about itself is taken at
+/// its word, and nothing of Homecast's slips through in the gap.
+enum AppleHomeOwnRule {
+    static let manufacturer = "Homecast"
+    static let bridgeModel = "Homecast Bridge"
+    static let itemModelPrefix = "Virtual "
+
+    static func isOwn(manufacturer: String?, model: String?, serial: String?, serials: Set<String>) -> Bool {
+        if let serial, !serial.isEmpty, !serials.isEmpty {
+            return serials.contains { serial == $0 || serial.hasPrefix($0 + "-") }
+        }
+        guard manufacturer == AppleHomeOwnRule.manufacturer, let model else { return false }
+        return model == bridgeModel || model.hasPrefix(itemModelPrefix)
+    }
+}
