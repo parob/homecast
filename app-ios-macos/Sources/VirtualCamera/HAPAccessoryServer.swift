@@ -11,6 +11,12 @@ import Network
 // requests a controller makes. What the accessory *is* (its services and
 // characteristics) is handed in by the caller; see `VirtualCamera.swift`.
 //
+// Announcing is not always this file's job. A bridge that is not in the house
+// (one hosted on a relay Homecast runs) cannot announce itself there: it dials
+// out to a front door at a public address, serves over the connections it
+// opened, and something inside the house announces that address for it. See
+// `HAPFrontDoor`.
+//
 // It has no dependency on the rest of the app, so it also builds into the
 // command-line harness used to test it against an independent controller.
 
@@ -127,6 +133,28 @@ struct HAPIdentity: Codable {
     }
 }
 
+// MARK: - Where it is reached
+
+/// The front door: a public address that passes a home hub's connection
+/// through to this bridge, for a bridge that is not in the house. The bridge
+/// dials in to `controlPort` and leaves spare connections waiting; a hub that
+/// connects to `publicPort` is joined to one. `pass` is what the server signed
+/// to say this bridge may serve that port.
+struct HAPFrontDoor: Equatable {
+    var host: String
+    var controlPort: UInt16
+    var publicPort: UInt16
+    var pass: String
+}
+
+/// What to announce on a home's network for Apple Home to find a bridge.
+/// Nothing in it is secret; the setup code is not part of it.
+struct HAPAnnouncement: Equatable {
+    var name: String
+    var port: UInt16
+    var txt: [String: String]
+}
+
 // MARK: - The server
 
 final class HAPAccessoryServer {
@@ -154,18 +182,44 @@ final class HAPAccessoryServer {
     private var identity: HAPIdentity
     private var listener: NWListener?
     private var connections: [ObjectIdentifier: Connection] = [:]
+    /// Whether the bridge is serving. The listener used to stand for this, but
+    /// a bridge behind the front door has no listener.
+    private var running = false
+    let frontDoor: HAPFrontDoor?
+    private var dialing = 0
+    private var topUp: DispatchWorkItem?
+    private var spareTimer: DispatchSourceTimer?
 
+    /// What the bridge remembers changed: a controller added or removed, or the
+    /// configuration number moved. Called on the main queue with the whole of
+    /// it, so it can be kept somewhere that outlives this Mac.
+    var onIdentityChange: ((HAPIdentity) -> Void)?
+    /// What should be announced changed (it carries whether the bridge is
+    /// paired and its configuration number). Called on the main queue.
+    var onAnnouncementChange: (() -> Void)?
+    /// A controller's session began or ended. Called on the main queue.
+    var onSessionsChange: (() -> Void)?
+
+    /// `identity`, when given, is who this bridge is: it comes from wherever
+    /// the bridge's memory is kept (Homecast's server, for a home whose bridge
+    /// must survive this Mac being replaced). Without one, what was saved at
+    /// `storageURL` is used, or a new identity is made.
     init(name: String, model: String, category: Int, accessories: [HAPAccessory], storageURL: URL,
-         port: UInt16 = 0, log: @escaping (String) -> Void = { _ in }) {
+         port: UInt16 = 0, identity given: HAPIdentity? = nil, frontDoor: HAPFrontDoor? = nil,
+         log: @escaping (String) -> Void = { _ in }) {
         self.name = name
         self.model = model
         self.category = category
         self.accessories = accessories
         self.storageURL = storageURL
         requestedPort = port
+        self.frontDoor = frontDoor
         self.log = log
 
-        if let saved = HAPIdentity.load(from: storageURL) {
+        if let given {
+            identity = given
+            identity.save(to: storageURL)
+        } else if let saved = HAPIdentity.load(from: storageURL) {
             identity = saved
         } else {
             identity = HAPIdentity.make()
@@ -205,7 +259,7 @@ final class HAPAccessoryServer {
             identity.configurationNumber = identity.configurationNumber >= 65535 ? 1 : identity.configurationNumber + 1
         }
         identity.databaseDigest = digest
-        identity.save(to: storageURL)
+        remember()
         return true
     }
 
@@ -226,7 +280,7 @@ final class HAPAccessoryServer {
             }
             // Before it starts, a server is still being put together: only
             // what it offers once it is running is worth announcing.
-            if listener != nil, declarationChanged() {
+            if running, declarationChanged() {
                 trace?("declaration changed: \(replacement.count) accessories, configuration number \(identity.configurationNumber)")
                 advertise()
             }
@@ -261,6 +315,20 @@ final class HAPAccessoryServer {
     var setupCode: String { queue.sync { identity.setupCode } }
     var isPaired: Bool { queue.sync { !identity.pairings.isEmpty } }
     var port: UInt16? { queue.sync { listener?.port?.rawValue } }
+    /// How many controllers the home has registered. One is the phone that
+    /// added the bridge; a home hub registers the rest as it picks it up.
+    var controllerCount: Int { queue.sync { identity.pairings.count } }
+    /// How many controllers have a session open right now.
+    var sessionCount: Int { queue.sync { connections.values.filter { $0.writeKey != nil }.count } }
+    /// Everything the bridge remembers, to be kept safe.
+    var remembered: HAPIdentity { queue.sync { identity } }
+    /// What to announce for Apple Home to find this bridge: at the front door
+    /// if it has one, otherwise on the port it listens on.
+    var announcement: HAPAnnouncement {
+        queue.sync {
+            HAPAnnouncement(name: name, port: frontDoor?.publicPort ?? listener?.port?.rawValue ?? 0, txt: txtRecord())
+        }
+    }
 
     /// The payload of the QR code Apple's Home app scans to add this accessory.
     var setupURI: String {
@@ -276,7 +344,22 @@ final class HAPAccessoryServer {
 
     func start() throws {
         try queue.sync {
-            guard listener == nil else { return }
+            guard !running else { return }
+            if frontDoor != nil {
+                // Not in the house: nothing to listen on and nobody here to
+                // announce to. Dial out, and wait to be reached.
+                running = true
+                declarationChanged()
+                advertise()
+                topUpSpares()
+                let timer = DispatchSource.makeTimerSource(queue: queue)
+                timer.schedule(deadline: .now() + 60, repeating: 60)
+                timer.setEventHandler { [weak self] in self?.retireOldSpares() }
+                timer.resume()
+                spareTimer = timer
+                log("serving through the front door on port \(frontDoor?.publicPort ?? 0)")
+                return
+            }
             // A controller that leaves the network says nothing: its connection
             // looks open for ever (seen 2026-12-05, when the Mac changed Wi-Fi).
             // Keepalive probes notice within about a minute and let it close.
@@ -299,6 +382,7 @@ final class HAPAccessoryServer {
                 }
             }
             self.listener = listener
+            running = true
             declarationChanged()
             advertise()
             listener.start(queue: queue)
@@ -307,6 +391,11 @@ final class HAPAccessoryServer {
 
     func stop() {
         queue.sync {
+            running = false
+            topUp?.cancel()
+            topUp = nil
+            spareTimer?.cancel()
+            spareTimer = nil
             listener?.cancel()
             listener = nil
             for connection in connections.values { connection.network.cancel() }
@@ -354,26 +443,150 @@ final class HAPAccessoryServer {
 
     // MARK: Announcing
 
-    private func advertise() {
-        var record = NWTXTRecord()
-        record["c#"] = String(identity.configurationNumber)
-        record["ff"] = "0"
-        record["id"] = identity.deviceID
-        record["md"] = model
-        record["pv"] = "1.1"
-        record["s#"] = "1"
-        record["sf"] = identity.pairings.isEmpty ? "1" : "0"   // 1 = waiting to be paired
-        record["ci"] = String(category)
+    /// What an accessory says about itself when it is announced. Call on the queue.
+    private func txtRecord() -> [String: String] {
         let digest = SHA512.hash(data: Data((identity.setupID + identity.deviceID).utf8))
-        record["sh"] = Data(digest.prefix(4)).base64EncodedString()
-        listener?.service = NWListener.Service(name: name, type: "_hap._tcp", domain: nil, txtRecord: record)
+        return [
+            "c#": String(identity.configurationNumber),
+            "ff": "0",
+            "id": identity.deviceID,
+            "md": model,
+            "pv": "1.1",
+            "s#": "1",
+            "sf": identity.pairings.isEmpty ? "1" : "0",   // 1 = waiting to be paired
+            "ci": String(category),
+            "sh": Data(digest.prefix(4)).base64EncodedString(),
+        ]
+    }
+
+    /// Announce what is now true. In the house that is Bonjour, from here.
+    /// Behind the front door there is nobody here to tell, so whoever holds
+    /// the bridge is told instead and passes it to something in the house.
+    private func advertise() {
+        if let listener {
+            var record = NWTXTRecord()
+            for (key, value) in txtRecord() { record[key] = value }
+            listener.service = NWListener.Service(name: name, type: "_hap._tcp", domain: nil, txtRecord: record)
+        }
+        let changed = onAnnouncementChange
+        DispatchQueue.main.async { changed?() }
+    }
+
+    /// Keep what the bridge remembers, here and wherever else it is kept.
+    private func remember() {
+        identity.save(to: storageURL)
+        let kept = identity
+        let changed = onIdentityChange
+        DispatchQueue.main.async { changed?(kept) }
     }
 
     private func pairingsChanged() {
-        identity.save(to: storageURL)
+        remember()
         advertise()
         let delegate = self.delegate
         DispatchQueue.main.async { delegate?.accessoryServerDidChangePairing(self) }
+        sessionsChanged()
+    }
+
+    private func sessionsChanged() {
+        let changed = onSessionsChange
+        DispatchQueue.main.async { changed?() }
+    }
+
+    // MARK: The front door
+
+    /// How many connections are kept waiting at the front door. A hub that
+    /// connects takes one, and another is dialled at once.
+    private static let spareTarget = 2
+    /// A waiting connection is replaced before something between here and the
+    /// front door forgets it exists.
+    private static let spareLifetime: TimeInterval = 240
+
+    private func topUpSpares() {
+        guard running, let door = frontDoor else { return }
+        let waiting = connections.values.filter(\.spare).count + dialing
+        guard waiting < HAPAccessoryServer.spareTarget else { return }
+        for _ in waiting ..< HAPAccessoryServer.spareTarget { dialSpare(door) }
+    }
+
+    private func topUpSoon(after seconds: TimeInterval) {
+        guard running, frontDoor != nil, topUp == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            self?.topUp = nil
+            self?.topUpSpares()
+        }
+        topUp = work
+        queue.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+
+    private func retireOldSpares() {
+        let now = Date()
+        for connection in connections.values where connection.spare
+            && now.timeIntervalSince(connection.opened) > HAPAccessoryServer.spareLifetime {
+            connection.network.cancel()
+        }
+        topUpSpares()
+    }
+
+    private func dialSpare(_ door: HAPFrontDoor) {
+        guard let port = NWEndpoint.Port(rawValue: door.controlPort) else { return }
+        dialing += 1
+        let tcp = NWProtocolTCP.Options()
+        tcp.enableKeepalive = true
+        tcp.keepaliveIdle = 30
+        tcp.keepaliveInterval = 10
+        tcp.keepaliveCount = 3
+        tcp.noDelay = true
+        let network = NWConnection(host: NWEndpoint.Host(door.host), port: port, using: NWParameters(tls: nil, tcp: tcp))
+        var settled = false
+        func settle(_ joined: Bool, rest: Data = Data()) {
+            guard !settled else { return }
+            settled = true
+            dialing -= 1
+            guard joined, running else {
+                network.cancel()
+                // The front door being away is the one time not to hurry: it
+                // comes back holding every hub that tried in the meantime.
+                topUpSoon(after: 3)
+                return
+            }
+            adopt(network, spare: true, first: rest)
+        }
+        network.stateUpdateHandler = { [weak self] state in
+            guard let self else { return }
+            switch state {
+            case .ready:
+                let hello = (try? JSONSerialization.data(withJSONObject: ["pass": door.pass, "kind": "spare"])) ?? Data()
+                network.send(content: hello + Data("\n".utf8), completion: .contentProcessed { _ in })
+                self.readLine(network, Data()) { line, rest in
+                    let answer = line.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+                    if answer?["ok"] as? Bool != true {
+                        self.trace?("the front door turned a spare away: \(answer?["error"] as? String ?? "no answer")")
+                    }
+                    settle(answer?["ok"] as? Bool == true, rest: rest)
+                }
+            case .failed, .cancelled:
+                settle(false)
+            default:
+                break
+            }
+        }
+        network.start(queue: queue)
+    }
+
+    /// Read up to the end of one line; whatever came after it is handed back too.
+    private func readLine(_ network: NWConnection, _ soFar: Data, _ done: @escaping (Data?, Data) -> Void) {
+        network.receive(minimumIncompleteLength: 1, maximumLength: 1024) { [weak self] data, _, complete, error in
+            var all = soFar
+            if let data { all.append(data) }
+            if let end = all.firstIndex(of: 0x0A) {
+                done(Data(all[all.startIndex ..< end]), Data(all[(end + 1)...]))
+            } else if complete || error != nil || all.count > 4096 {
+                done(nil, Data())
+            } else {
+                self?.readLine(network, all, done)
+            }
+        }
     }
 
     // MARK: Connections
@@ -394,6 +607,9 @@ final class HAPAccessoryServer {
         var verifyTheirPublic: Data?
         var controller: HAPIdentity.Pairing?
         var subscriptions = Set<String>()
+        /// Waiting at the front door, with no hub joined to it yet.
+        var spare = false
+        let opened = Date()
         /// Only for telling connections apart in the trace.
         let number: Int
         private static var count = 0
@@ -413,35 +629,58 @@ final class HAPAccessoryServer {
     }
 
     private func accept(_ network: NWConnection) {
+        adopt(network, spare: false)
+        network.start(queue: queue)
+    }
+
+    /// Take a connection on, whoever opened it: a controller that connected to
+    /// the listener, or one this bridge dialled to the front door and left
+    /// waiting there. From here on the two are the same.
+    private func adopt(_ network: NWConnection, spare: Bool, first: Data = Data()) {
         let connection = Connection(network)
+        connection.spare = spare
         connections[ObjectIdentifier(connection)] = connection
-        trace?("connection \(connection.number) opened")
+        trace?(spare ? "connection \(connection.number) waiting at the front door" : "connection \(connection.number) opened")
         network.stateUpdateHandler = { [weak self, weak connection] state in
             guard let self, let connection else { return }
             switch state {
             case .failed, .cancelled:
                 self.trace?("connection \(connection.number) closed")
+                let hadSession = connection.writeKey != nil
                 self.connections[ObjectIdentifier(connection)] = nil
+                if hadSession { self.sessionsChanged() }
+                // Whatever this was, the front door should have its spares.
+                self.topUpSoon(after: 0.2)
             default: break
             }
         }
-        network.start(queue: queue)
+        if !first.isEmpty { take(first, from: connection) }
         receive(connection)
+    }
+
+    private func take(_ data: Data, from connection: Connection) {
+        if connection.spare {
+            // The first bytes on a spare are a hub that has just been joined
+            // to it. It is a connection like any other now, and the front door
+            // is one spare short.
+            connection.spare = false
+            trace?("connection \(connection.number) joined to a controller")
+            topUpSpares()
+        }
+        guard absorb(data, from: connection) else {
+            connection.network.cancel()
+            return
+        }
+        while let request = nextRequest(connection) { handle(request, on: connection) }
+        if !connection.plain.isEmpty || !connection.encrypted.isEmpty {
+            trace?("connection \(connection.number) holding an unfinished request (\(connection.plain.count) plain, \(connection.encrypted.count) sealed bytes)")
+        }
     }
 
     private func receive(_ connection: Connection) {
         connection.network.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, complete, error in
             guard let self else { return }
-            if let data, !data.isEmpty {
-                guard self.absorb(data, from: connection) else {
-                    connection.network.cancel()
-                    return
-                }
-                while let request = self.nextRequest(connection) { self.handle(request, on: connection) }
-                if !connection.plain.isEmpty || !connection.encrypted.isEmpty {
-                    self.trace?("connection \(connection.number) holding an unfinished request (\(connection.plain.count) plain, \(connection.encrypted.count) sealed bytes)")
-                }
-            }
+            if let data, !data.isEmpty { self.take(data, from: connection) }
             if complete || error != nil {
                 self.trace?("connection \(connection.number) ended by \(error.map { "an error: \($0)" } ?? "the controller")")
                 connection.network.cancel()
@@ -804,6 +1043,7 @@ final class HAPAccessoryServer {
             connection.controller = pairing
             connection.verifyShared = nil
             connection.verifyKey = nil
+            sessionsChanged()
 
         default:
             replyPairingError(connection, state: 2, code: HAPTLV.ErrorCode.unknown)

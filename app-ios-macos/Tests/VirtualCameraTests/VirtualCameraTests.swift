@@ -324,3 +324,202 @@ final class VirtualCameraTests: XCTestCase {
         XCTAssertEqual(image.height, 180)
     }
 }
+
+// MARK: - Homecast's own things, as Apple Home sees them
+
+final class AppleHomeItemsTests: XCTestCase {
+    private func bridge() -> VirtualBridge {
+        let store = FileManager.default.temporaryDirectory
+            .appendingPathComponent("apple-home-items-\(UUID().uuidString)").appendingPathComponent("bridge.json")
+        return VirtualBridge(name: "Test", storageURL: store)
+    }
+
+    func testEachThingSwitchedOnBecomesAnAccessoryAndKeepsItsNumber() {
+        let bridge = bridge()
+        let items = AppleHomeItems(bridge: bridge)
+        items.set([AppleHomeThing(id: "energy", name: "Energy", kind: .tile),
+                   AppleHomeThing(id: "guest", name: "Guest Mode", kind: .toggle)])
+        XCTAssertEqual(bridge.itemIDs, ["energy", "guest"])
+        let energy = bridge.accessoryNumber(for: "energy"), guest = bridge.accessoryNumber(for: "guest")
+        XCTAssertEqual([energy, guest], [2, 3])
+
+        // Switched off, then on again: the same thing gets the same number,
+        // and a new thing never gets an old one.
+        items.set([AppleHomeThing(id: "guest", name: "Guest Mode", kind: .toggle)])
+        XCTAssertEqual(bridge.itemIDs, ["guest"])
+        items.set([AppleHomeThing(id: "guest", name: "Guest Mode", kind: .toggle),
+                   AppleHomeThing(id: "energy", name: "Energy", kind: .tile),
+                   AppleHomeThing(id: "wash", name: "Washing Finished", kind: .sensor)])
+        XCTAssertEqual(bridge.accessoryNumber(for: "energy"), energy)
+        XCTAssertEqual(bridge.accessoryNumber(for: "guest"), guest)
+        XCTAssertEqual(bridge.accessoryNumber(for: "wash"), 4)
+    }
+
+    func testATileShowsItsNameUntilItsFirstPictureAndThenThePicture() {
+        let pictures = TilePictures(name: "Energy")
+        let drawn = expectation(description: "placeholder")
+        pictures.still.render(width: 640, height: 360) { data in
+            XCTAssertEqual(data?.prefix(2), Data([0xFF, 0xD8]), "a JPEG, so the tile never reads No Response")
+            drawn.fulfill()
+        }
+        wait(for: [drawn], timeout: 5)
+
+        let whole = Data([0xFF, 0xD8, 1]), glance = Data([0xFF, 0xD8, 2])
+        pictures.set(whole, glance: glance)
+        let shown = expectation(description: "pictures")
+        shown.expectedFulfillmentCount = 2
+        pictures.still.render(width: 640, height: 360) { XCTAssertEqual($0, glance); shown.fulfill() }
+        pictures.whole.render(width: 1280, height: 720) { XCTAssertEqual($0, whole); shown.fulfill() }
+        wait(for: [shown], timeout: 5)
+
+        // With no glance, the strip shows the whole picture.
+        pictures.set(whole, glance: nil)
+        let same = expectation(description: "one picture")
+        pictures.still.render(width: 640, height: 360) { XCTAssertEqual($0, whole); same.fulfill() }
+        wait(for: [same], timeout: 5)
+    }
+
+    func testANumberIsASliderOverItsOwnRange() {
+        let thing = AppleHomeThing(id: "comfort", name: "Comfort", kind: .number, minimum: 16, maximum: 26)
+        XCTAssertEqual(AppleHomeItems.percent(21, in: thing), 50)
+        XCTAssertEqual(AppleHomeItems.percent(40, in: thing), 100)
+        XCTAssertEqual(AppleHomeItems.number(50, in: thing), 21)
+        XCTAssertEqual(AppleHomeItems.number(0, in: thing), 16)
+        let flat = AppleHomeThing(id: "flat", name: "Flat", kind: .number, minimum: 5, maximum: 5)
+        XCTAssertEqual(AppleHomeItems.percent(5, in: flat), 0)
+    }
+
+    func testANewValueKeepsTheAccessoryAndARenameDeclaresItAgain() throws {
+        let store = FileManager.default.temporaryDirectory
+            .appendingPathComponent("apple-home-items-\(UUID().uuidString)").appendingPathComponent("bridge.json")
+        let bridge = VirtualBridge(name: "Test", storageURL: store)
+        let items = AppleHomeItems(bridge: bridge)
+        let guest = AppleHomeThing(id: "guest", name: "Guest Mode", kind: .toggle)
+        items.set([guest])
+        let before = bridge.remembered.identity.databaseDigest
+        items.setValue(true, of: "guest")
+        items.set([guest])
+        XCTAssertEqual(bridge.remembered.identity.databaseDigest, before, "a value is not a new shape")
+        XCTAssertEqual(bridge.accessoryNumber(for: "guest"), 2)
+    }
+
+    func testWhatTheBridgeRemembersCanComeFromSomewhereElse() {
+        let first = bridge()
+        AppleHomeItems(bridge: first).set([AppleHomeThing(id: "energy", name: "Energy", kind: .tile)])
+        let kept = first.remembered
+
+        // A different Mac, handed what the first one remembered, is the same bridge.
+        let elsewhere = FileManager.default.temporaryDirectory
+            .appendingPathComponent("apple-home-items-\(UUID().uuidString)").appendingPathComponent("bridge.json")
+        let second = VirtualBridge(name: "Test", storageURL: elsewhere, remembered: kept)
+        XCTAssertEqual(second.serial, first.serial)
+        XCTAssertEqual(second.setupCode, first.setupCode)
+        AppleHomeItems(bridge: second).set([AppleHomeThing(id: "wash", name: "Laundry", kind: .tile),
+                                           AppleHomeThing(id: "energy", name: "Energy", kind: .tile)])
+        XCTAssertEqual(second.accessoryNumber(for: "energy"), 2, "the number it had on the first Mac")
+        XCTAssertEqual(second.accessoryNumber(for: "wash"), 3)
+    }
+
+    func testAChangeToWhatItRemembersIsReportedSoItCanBeKept() {
+        let bridge = bridge()
+        let reported = expectation(description: "remembered")
+        bridge.onRememberedChange = { remembered in
+            if remembered.numbers.ids["energy"] == 2 { reported.fulfill() }
+        }
+        AppleHomeItems(bridge: bridge).set([AppleHomeThing(id: "energy", name: "Energy", kind: .tile)])
+        wait(for: [reported], timeout: 5)
+    }
+}
+
+// MARK: - Serving through the front door
+
+import Network
+
+/// Stands in for the front door: takes the bridge's spare connections, checks
+/// what each says, and can play a hub being joined to one.
+private final class PretendFrontDoor {
+    let listener: NWListener
+    let queue = DispatchQueue(label: "pretend-front-door")
+    var spares: [NWConnection] = []
+    var hellos: [[String: Any]] = []
+    var onSpare: (() -> Void)?
+
+    init() throws {
+        listener = try NWListener(using: .tcp, on: .any)
+        listener.newConnectionHandler = { [weak self] connection in self?.take(connection) }
+    }
+
+    func start() -> UInt16 {
+        let ready = DispatchSemaphore(value: 0)
+        listener.stateUpdateHandler = { if case .ready = $0 { ready.signal() } }
+        listener.start(queue: queue)
+        _ = ready.wait(timeout: .now() + 5)
+        return listener.port?.rawValue ?? 0
+    }
+
+    private func take(_ connection: NWConnection) {
+        connection.start(queue: queue)
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 1024) { [weak self] data, _, _, _ in
+            guard let self, let data, let line = data.split(separator: 0x0A).first,
+                  let hello = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { return }
+            self.hellos.append(hello)
+            connection.send(content: Data("{\"ok\": true}\n".utf8), completion: .contentProcessed { _ in
+                self.spares.append(connection)
+                self.onSpare?()
+            })
+        }
+    }
+
+    /// A hub connects, is joined to the oldest spare, and asks for the accessory list.
+    func hubAsks(_ answer: @escaping (String) -> Void) {
+        queue.async {
+            guard !self.spares.isEmpty else { return answer("") }
+            let spare = self.spares.removeFirst()
+            spare.send(content: Data("GET /accessories HTTP/1.1\r\nHost: bridge\r\n\r\n".utf8), completion: .contentProcessed { _ in })
+            spare.receive(minimumIncompleteLength: 1, maximumLength: 4096) { data, _, _, _ in
+                answer(String(data: data ?? Data(), encoding: .utf8) ?? "")
+            }
+        }
+    }
+}
+
+final class FrontDoorTests: XCTestCase {
+    func testABridgeNotInTheHouseDialsOutIsReachedAndKeepsSparesWaiting() throws {
+        let door = try PretendFrontDoor()
+        let port = door.start()
+        let twoWaiting = expectation(description: "two spares waiting")
+        let replaced = expectation(description: "the used spare is replaced")
+        var seen = 0
+        door.onSpare = {
+            seen += 1
+            if seen == 2 { twoWaiting.fulfill() }
+            if seen == 3 { replaced.fulfill() }
+        }
+
+        let store = FileManager.default.temporaryDirectory
+            .appendingPathComponent("front-door-\(UUID().uuidString)").appendingPathComponent("bridge.json")
+        let bridge = VirtualBridge(name: "Homecast", storageURL: store,
+                                   frontDoor: HAPFrontDoor(host: "127.0.0.1", controlPort: port, publicPort: 20001, pass: "20001.99.signature"))
+        try bridge.start()
+        defer { bridge.stop() }
+        wait(for: [twoWaiting], timeout: 10)
+
+        // It said who it is, and it listens on nothing here.
+        XCTAssertEqual(door.hellos.first?["pass"] as? String, "20001.99.signature")
+        XCTAssertEqual(door.hellos.first?["kind"] as? String, "spare")
+        XCTAssertNil(bridge.port)
+        // What to announce is the front door's port, not one of this Mac's.
+        XCTAssertEqual(bridge.announcement.port, 20001)
+        XCTAssertEqual(bridge.announcement.txt["sf"], "1")
+        XCTAssertEqual(bridge.announcement.txt["id"]?.replacingOccurrences(of: ":", with: ""), bridge.serial)
+
+        // A hub joined to a spare is answered by the bridge: 470 is what an
+        // accessory says to a request made before a session exists.
+        let answered = expectation(description: "the bridge answers the hub")
+        door.hubAsks { reply in
+            XCTAssertTrue(reply.hasPrefix("HTTP/1.1 470"), reply)
+            answered.fulfill()
+        }
+        wait(for: [answered, replaced], timeout: 10)
+    }
+}

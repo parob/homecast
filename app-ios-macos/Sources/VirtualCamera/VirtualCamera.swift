@@ -156,15 +156,37 @@ final class VirtualBridge: HAPAccessoryServerDelegate {
     private let lock = NSLock()
     private var items: [BridgedItem] = []
     private var numbers: Numbers
+    /// The bridge's serial number: its accessory id without the colons. Every
+    /// item's serial starts with it, which is how Homecast recognises its own
+    /// accessories when they come back to it from Apple. Read once: asking the
+    /// server for it while holding `lock` could wait for ever on a picture
+    /// request that was waiting for `lock`.
+    let serial: String
 
     /// Which accessory number each item was given. A number is never handed
     /// to a second item, even after the first is gone: to the home, a number
     /// that comes back is the old accessory returning, with its old room,
     /// name and automations.
-    private struct Numbers: Codable {
+    struct Numbers: Codable, Equatable {
         var next = 2          // 1 is the bridge itself
         var ids: [String: Int] = [:]
     }
+
+    /// Everything the bridge must remember to be the same bridge again: who it
+    /// is and which number each item has. Kept on this Mac, and handed to
+    /// `onRememberedChange` so it can be kept somewhere that outlives it.
+    struct Remembered: Codable {
+        var identity: HAPIdentity
+        var numbers: Numbers
+    }
+
+    /// Called on the main queue whenever what the bridge remembers changes.
+    var onRememberedChange: ((Remembered) -> Void)?
+    /// Called on the main queue when a controller's session begins or ends, or
+    /// the home adds or removes one.
+    var onActivityChange: (() -> Void)?
+    /// Called on the main queue when what should be announced changes.
+    var onAnnouncementChange: (() -> Void)?
 
     /// Step-by-step diagnostics from the accessory server. Set before `start()`.
     var trace: ((String) -> Void)? {
@@ -172,14 +194,47 @@ final class VirtualBridge: HAPAccessoryServerDelegate {
         set { server.trace = newValue }
     }
 
-    init(name: String, storageURL: URL, port: UInt16 = 0, log: @escaping (String) -> Void = { _ in }) {
+    /// `remembered`, when given, is who this bridge is and what it numbered,
+    /// from wherever that is kept. `frontDoor` is where it is reached when it
+    /// is not in the house; without one it listens here and announces itself.
+    init(name: String, storageURL: URL, port: UInt16 = 0, remembered: Remembered? = nil,
+         frontDoor: HAPFrontDoor? = nil, log: @escaping (String) -> Void = { _ in }) {
         self.name = name
         numbersURL = storageURL.deletingPathExtension().appendingPathExtension("items.json")
-        numbers = (try? JSONDecoder().decode(Numbers.self, from: Data(contentsOf: numbersURL))) ?? Numbers()
+        if let remembered {
+            numbers = remembered.numbers
+            VirtualBridge.save(numbers, to: numbersURL)
+        } else {
+            numbers = (try? JSONDecoder().decode(Numbers.self, from: Data(contentsOf: numbersURL))) ?? Numbers()
+        }
         server = HAPAccessoryServer(name: name, model: "Homecast Bridge", category: HAPAccessoryServer.Category.bridge,
-                                    accessories: [], storageURL: storageURL, port: port, log: log)
+                                    accessories: [], storageURL: storageURL, port: port,
+                                    identity: remembered?.identity, frontDoor: frontDoor, log: log)
+        serial = server.deviceID.replacingOccurrences(of: ":", with: "")
         server.delegate = self
+        server.onIdentityChange = { [weak self] _ in self?.rememberedChanged() }
+        server.onSessionsChange = { [weak self] in self?.onActivityChange?() }
+        server.onAnnouncementChange = { [weak self] in self?.onAnnouncementChange?() }
         server.setAccessories(accessories(for: []))
+    }
+
+    private static func save(_ numbers: Numbers, to url: URL) {
+        guard let data = try? JSONEncoder().encode(numbers) else { return }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
+    }
+
+    /// Everything the bridge remembers, as it stands.
+    var remembered: Remembered {
+        let identity = server.remembered
+        lock.lock()
+        defer { lock.unlock() }
+        return Remembered(identity: identity, numbers: numbers)
+    }
+
+    private func rememberedChanged() {
+        let now = remembered
+        DispatchQueue.main.async { [weak self] in self?.onRememberedChange?(now) }
     }
 
     /// Everything the bridge should hold, replacing what it held before.
@@ -192,14 +247,12 @@ final class VirtualBridge: HAPAccessoryServerDelegate {
             numbers.next += 1
             changed = true
         }
-        if changed, let data = try? JSONEncoder().encode(numbers) {
-            try? FileManager.default.createDirectory(at: numbersURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? data.write(to: numbersURL, options: .atomic)
-        }
+        if changed { VirtualBridge.save(numbers, to: numbersURL) }
         items = replacement
         let list = accessories(for: replacement)
         lock.unlock()
         server.setAccessories(list)
+        if changed { rememberedChanged() }
     }
 
     /// The accessory number the home knows an item by, once it has been listed.
@@ -228,7 +281,6 @@ final class VirtualBridge: HAPAccessoryServerDelegate {
 
     /// Call with the lock held.
     private func accessories(for items: [BridgedItem]) -> [HAPAccessory] {
-        let serial = server.deviceID.replacingOccurrences(of: ":", with: "")
         func information(name: String, model: String, serial: String) -> HAPService {
             HAPService(type: "3E", characteristics: [
                 HAPCharacteristic(type: "14", format: "bool", permissions: ["pw"]),
@@ -256,6 +308,13 @@ final class VirtualBridge: HAPAccessoryServerDelegate {
     var setupURI: String { server.setupURI }
     var isPaired: Bool { server.isPaired }
     var port: UInt16? { server.port }
+    /// How many controllers the home has registered with the bridge.
+    var controllerCount: Int { server.controllerCount }
+    /// How many of them have a session open right now.
+    var sessionCount: Int { server.sessionCount }
+    /// What to announce for Apple Home to find the bridge.
+    var announcement: HAPAnnouncement { server.announcement }
+    var frontDoor: HAPFrontDoor? { server.frontDoor }
 
     func start() throws { try server.start() }
     func stop() { server.stop() }
