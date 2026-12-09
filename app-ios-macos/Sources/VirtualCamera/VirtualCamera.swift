@@ -312,6 +312,8 @@ final class VirtualBridge: HAPAccessoryServerDelegate {
     var controllerCount: Int { server.controllerCount }
     /// How many of them have a session open right now.
     var sessionCount: Int { server.sessionCount }
+    /// How many of those have stayed: see `HAPAccessoryServer.steadyAfter`.
+    var steadySessionCount: Int { server.steadySessionCount }
     /// What to announce for Apple Home to find the bridge.
     var announcement: HAPAnnouncement { server.announcement }
     var frontDoor: HAPFrontDoor? { server.frontDoor }

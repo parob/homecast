@@ -320,6 +320,21 @@ final class HAPAccessoryServer {
     var controllerCount: Int { queue.sync { identity.pairings.count } }
     /// How many controllers have a session open right now.
     var sessionCount: Int { queue.sync { connections.values.filter { $0.writeKey != nil }.count } }
+
+    /// How long a session has to last to be counted as one that stays.
+    ///
+    /// A home hub cannot be told from the owner's phone by who it is: every
+    /// device on the owner's Apple Account connects with the same identity,
+    /// and the controllers a home adds afterwards are its other members, not
+    /// its hub (measured 2026-12-09: four controllers, three of them people).
+    /// What a hub does that a phone looking at a tile does not is stay.
+    static var steadyAfter: TimeInterval = 60
+
+    /// Sessions that have been open for `steadyAfter` or longer.
+    var steadySessionCount: Int {
+        let before = Date().addingTimeInterval(-Self.steadyAfter)
+        return queue.sync { connections.values.filter { $0.writeKey != nil && ($0.sessionSince ?? .distantFuture) <= before }.count }
+    }
     /// Everything the bridge remembers, to be kept safe.
     var remembered: HAPIdentity { queue.sync { identity } }
     /// What to announce for Apple Home to find this bridge: at the front door
@@ -619,6 +634,8 @@ final class HAPAccessoryServer {
         var subscriptions = Set<String>()
         /// Waiting at the front door, with no hub joined to it yet.
         var spare = false
+        /// When its session began, once it has one.
+        var sessionSince: Date?
         let opened = Date()
         /// Only for telling connections apart in the trace.
         let number: Int
@@ -1053,7 +1070,10 @@ final class HAPAccessoryServer {
             connection.controller = pairing
             connection.verifyShared = nil
             connection.verifyKey = nil
+            connection.sessionSince = Date()
             sessionsChanged()
+            // Said again once it has lasted, since nothing else changes when it does.
+            queue.asyncAfter(deadline: .now() + Self.steadyAfter + 0.5) { [weak self] in self?.sessionsChanged() }
 
         default:
             replyPairingError(connection, state: 2, code: HAPTLV.ErrorCode.unknown)

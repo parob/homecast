@@ -259,6 +259,7 @@ final class AppleHomeManager {
             "paired": bridge.isPaired,
             "controllers": bridge.controllerCount,
             "sessions": bridge.sessionCount,
+            "steady": bridge.steadySessionCount,
             "serial": bridge.serial,
             "setupCode": bridge.setupCode,
             "setupURI": bridge.setupURI,
