@@ -1,6 +1,7 @@
 import dnssd
 import Foundation
 import HomeKit
+import Network
 
 /// Says, on the network this device is on, where a home's Apple Home bridge
 /// is to be found.
@@ -146,6 +147,76 @@ enum AppleHomeAccessorySetup {
                 }
             }
         }
+    }
+}
+
+/// Whether this iPhone is somewhere a home can be added to Apple Home from,
+/// worked out before anything is created.
+///
+/// Three things have to be true, and only the first two can be known:
+///
+/// - **The home has a home hub, and it is connected.** Apple says this
+///   outright (`HMHome.homeHubState`), from anywhere.
+/// - **The phone is on Wi-Fi**, not mobile data, or nothing in the house can
+///   hear it.
+/// - **That Wi-Fi is the home's**, the one its hub is on. Apple does not say
+///   which network a hub is on, so this is evidence: Apple TVs and HomePods
+///   announce themselves for AirPlay, and one seen here whose name is a
+///   thing in this home is this home's own. One seen here that cannot be
+///   matched may still be the hub; none seen may only mean the network keeps
+///   devices from seeing each other. So this never refuses by itself.
+enum AppleHomeReadiness {
+    /// What the home can be matched by: the names of everything in it.
+    static func check(home: HMHome?, seconds: TimeInterval = 2.5, completion: @escaping ([String: Any]) -> Void) {
+        let hub: String
+        switch home?.homeHubState {
+        case .connected?: hub = "connected"
+        case .disconnected?: hub = "disconnected"
+        case .notAvailable?: hub = "none"
+        default: hub = "unknown"
+        }
+        let names = Set((home?.accessories ?? []).map { $0.name.lowercased() })
+        let queue = DispatchQueue(label: "cloud.homecast.apple-home-readiness")
+
+        var onWifi: Bool?
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { path in
+            onWifi = path.status == .satisfied && path.usesInterfaceType(.wifi)
+        }
+        monitor.start(queue: queue)
+
+        var seen: [String: String] = [:]          // name -> model
+        let browser = NWBrowser(for: .bonjourWithTXTRecord(type: "_airplay._tcp", domain: nil), using: .tcp)
+        browser.browseResultsChangedHandler = { results, _ in
+            for result in results {
+                guard case let .service(name, _, _, _) = result.endpoint,
+                      case let .bonjour(txt) = result.metadata,
+                      let model = txt["model"], isHubKind(model) else { continue }
+                seen[name] = model
+            }
+        }
+        browser.start(queue: queue)
+
+        queue.asyncAfter(deadline: .now() + seconds) {
+            browser.cancel()
+            monitor.cancel()
+            let here = seen.keys.sorted()
+            let matched = here.filter { names.contains($0.lowercased()) }
+            let report: [String: Any] = [
+                "supported": true,
+                "hub": hub,
+                "wifi": onWifi as Any? ?? NSNull(),
+                "here": here.map { ["name": $0, "model": seen[$0] ?? ""] },
+                "matched": matched,
+            ]
+            DispatchQueue.main.async { completion(report) }
+        }
+    }
+
+    /// An Apple TV or a HomePod, by the model it says it is. These are the
+    /// only things that can be a home hub.
+    static func isHubKind(_ model: String) -> Bool {
+        model.hasPrefix("AppleTV") || model.hasPrefix("AudioAccessory")
     }
 }
 #endif

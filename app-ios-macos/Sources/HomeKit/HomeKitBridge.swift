@@ -504,6 +504,19 @@ class HomeKitBridge: NSObject, ObservableObject, HomeKitManagerDelegate {
             }
             #endif
 
+        case "appleHome.readiness":
+            // Before anything is created: does this home have a hub, and is
+            // this phone on the network that hub is on?
+            #if targetEnvironment(macCatalyst)
+            return ["supported": false]
+            #else
+            let wanted = (payload["homeId"] as? String).flatMap { UUID(uuidString: $0) }
+            let home = wanted.flatMap { id in homeKitManager.homes.first { $0.uniqueIdentifier == id } }
+            return await withCheckedContinuation { continuation in
+                AppleHomeReadiness.check(home: home) { continuation.resume(returning: $0) }
+            }
+            #endif
+
         // MARK: Apple Home (the bridges this Mac hosts; see AppleHomeManager)
         case "appleHome.status", "appleHome.serveAll", "appleHome.serve", "appleHome.stop", "appleHome.forgetHome",
              "appleHome.setThings", "appleHome.setValue", "appleHome.setPicture", "appleHome.setOwnSerials":
