@@ -493,6 +493,20 @@ func reconcile() {
 }
 
 reconcile()
+// HOMECAST_ANNOUNCE_FILE=<path> keeps a copy of what should be announced for the
+// bridge, for something else to announce: an app inside the house, when the
+// bridge itself is not there. One "key=value" a line, each record entry as "txt=k=v".
+if let path = ProcessInfo.processInfo.environment["HOMECAST_ANNOUNCE_FILE"] {
+    let write = {
+        let said = bridge.announcement
+        var lines = ["name=\(said.name)", "port=\(frontDoor?.publicPort ?? said.port)"]
+        lines += said.txt.keys.sorted().map { "txt=\($0)=\(said.txt[$0] ?? "")" }
+        try? (lines.joined(separator: "\n") + "\n").write(toFile: path, atomically: true, encoding: .utf8)
+    }
+    bridge.onAnnouncementChange = write
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: write)
+}
+
 try bridge.start()
 let pairing = """
 Homecast Bridge — virtual cameras (test harness)

@@ -444,9 +444,17 @@ private final class PretendFrontDoor {
     var hellos: [[String: Any]] = []
     var onSpare: (() -> Void)?
 
-    init() throws {
-        listener = try NWListener(using: .tcp, on: .any)
+    init(port: UInt16? = nil) throws {
+        let parameters = NWParameters.tcp
+        parameters.allowLocalEndpointReuse = true
+        listener = try NWListener(using: parameters, on: port.flatMap(NWEndpoint.Port.init(rawValue:)) ?? .any)
         listener.newConnectionHandler = { [weak self] connection in self?.take(connection) }
+    }
+
+    /// The front door goes away, taking every waiting connection with it.
+    func stop() {
+        listener.cancel()
+        queue.sync { spares.forEach { $0.cancel() }; spares.removeAll() }
     }
 
     func start() -> UInt16 {
@@ -521,6 +529,38 @@ final class FrontDoorTests: XCTestCase {
             answered.fulfill()
         }
         wait(for: [answered, replaced], timeout: 10)
+    }
+}
+
+final class FrontDoorAwayTests: XCTestCase {
+    /// Measured 2026-12-09: the front door was restarted under a running
+    /// bridge, the bridge's dials were refused, and it never dialled again. A
+    /// home hub was then held at the door and dropped every 25 seconds.
+    func testABridgeWhoseFrontDoorWasAwayDialsAgainWhenItIsBack() throws {
+        let first = try PretendFrontDoor()
+        let port = first.start()
+        first.stop()                                        // nothing is listening there now
+
+        let old = HAPAccessoryServer.dialPatience
+        HAPAccessoryServer.dialPatience = 2
+        defer { HAPAccessoryServer.dialPatience = old }
+        let store = FileManager.default.temporaryDirectory
+            .appendingPathComponent("front-door-\(UUID().uuidString)").appendingPathComponent("bridge.json")
+        let bridge = VirtualBridge(name: "Homecast", storageURL: store,
+                                   frontDoor: HAPFrontDoor(host: "127.0.0.1", controlPort: port, publicPort: 20002, pass: "20002.99.signature"))
+        try bridge.start()
+        defer { bridge.stop() }
+        Thread.sleep(forTimeInterval: 1.5)                  // its first dials are refused
+
+        let back = try PretendFrontDoor(port: port)
+        let waiting = expectation(description: "two spares waiting at the door that came back")
+        var seen = 0
+        back.onSpare = {
+            seen += 1
+            if seen == 2 { waiting.fulfill() }
+        }
+        XCTAssertEqual(back.start(), port)
+        wait(for: [waiting], timeout: 15)
     }
 }
 

@@ -527,6 +527,9 @@ final class HAPAccessoryServer {
     /// front door forgets it exists.
     private static let spareLifetime: TimeInterval = 240
 
+    /// How long a dial to the front door may take before it is given up on.
+    static var dialPatience: TimeInterval = 10
+
     private func topUpSpares() {
         guard running, let door = frontDoor else { return }
         let waiting = connections.values.filter(\.spare).count + dialing
@@ -592,11 +595,19 @@ final class HAPAccessoryServer {
                 }
             case .failed, .cancelled:
                 settle(false)
+            case .waiting:
+                // Refused, or no route. Network.framework would sit here until
+                // the network changes, which a front door coming back is not:
+                // a bridge whose front door restarted never dialled again
+                // (measured 2026-12-09). Give up on this one and try afresh.
+                settle(false)
             default:
                 break
             }
         }
         network.start(queue: queue)
+        // And one that neither connects nor fails is not left counted as on its way.
+        queue.asyncAfter(deadline: .now() + HAPAccessoryServer.dialPatience) { settle(false) }
     }
 
     /// Read up to the end of one line; whatever came after it is handed back too.
