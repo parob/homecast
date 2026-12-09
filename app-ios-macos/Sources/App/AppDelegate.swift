@@ -152,6 +152,43 @@ class AppDelegate: NSObject, UIApplicationDelegate, ObservableObject {
         }
     }
 
+    // MARK: - Background pushes
+
+    /// A push that shows nothing and asks the app to do something where it
+    /// is. The one kind there is: a home's hub has lost Homecast's bridge, and
+    /// a device inside the house can tell it where to look.
+    ///
+    /// The push carries everything to announce, so nothing has to be loaded
+    /// or fetched first. iOS gives a woken app about thirty seconds, which is
+    /// several times what a hub has needed to reconnect once told. Apple
+    /// delivers these when it chooses and not to an app the person has quit,
+    /// so this helps and is never the only way back.
+    func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        #if targetEnvironment(macCatalyst)
+        completionHandler(.noData)
+        #else
+        guard let wanted = userInfo["appleHome"] as? [String: Any],
+              let host = wanted["host"] as? String,
+              let port = (wanted["port"] as? NSNumber)?.intValue,
+              let txt = wanted["txt"] as? [String: String] else {
+            completionHandler(.noData)
+            return
+        }
+        let seconds: TimeInterval = 25
+        let result = AppleHomeAnnouncer.shared.announce(
+            name: wanted["name"] as? String ?? "Homecast", host: host, port: port, txt: txt, seconds: seconds)
+        guard result["announcing"] as? Bool == true else {
+            completionHandler(.failed)
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { completionHandler(.newData) }
+        #endif
+    }
+
     // MARK: - Local Server Lifecycle
 
     func startLocalServer() {
