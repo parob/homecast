@@ -1853,32 +1853,26 @@ class HomeKitManager: NSObject, ObservableObject {
         return result.isEmpty ? nil : result
     }
 
-    /// Build the trigger predicate from conditions (characteristic equality, ANDed).
-    private func buildPredicate(from conditionsParams: [[String: Any]]?) throws -> NSPredicate? {
-        var predicates: [NSPredicate] = []
-        for condParam in conditionsParams ?? [] {
-            guard let condType = condParam["type"] as? String else { continue }
-            if condType == "characteristic" {
-                guard let accessoryId = condParam["accessoryId"] as? String,
-                      let characteristicType = condParam["characteristicType"] as? String,
-                      let value = condParam["value"] else { continue }
-                let (_, characteristic) = try findCharacteristic(accessoryId: accessoryId, type: characteristicType)
-                let convertedValue = try CharacteristicMapper.convertValue(value, for: characteristic)
-                let predicate = HMEventTrigger.predicateForEvaluatingTrigger(
-                    characteristic,
-                    relatedBy: .equalTo,
-                    toValue: convertedValue
-                )
-                predicates.append(predicate)
-            }
+    /// Build the trigger predicate from conditions: a list, all of which must
+    /// hold, in which a group combines its parts with "and", "or" or "not" (see
+    /// AutomationConditionModel). A condition that can't be built refuses the
+    /// whole request — this used to skip anything but a characteristic equality,
+    /// and write every list as an AND, so a rewrite silently changed when the
+    /// automation ran.
+    private func buildPredicate(from rawConditions: Any?) throws -> NSPredicate? {
+        guard let rawConditions = rawConditions, !(rawConditions is NSNull) else { return nil }
+        guard let conditions = rawConditions as? [[String: Any]] else {
+            throw HomeKitError.invalidRequest("conditions must be a list of conditions")
         }
-
-        if predicates.isEmpty {
-            return nil
-        } else if predicates.count == 1 {
-            return predicates[0]
-        } else {
-            return NSCompoundPredicate(andPredicateWithSubpredicates: predicates)
+        return try AutomationConditionModel.predicate(for: conditions) { params, relation in
+            guard let accessoryId = params["accessoryId"] as? String,
+                  let characteristicType = params["characteristicType"] as? String,
+                  let value = params["value"], !(value is NSNull) else {
+                throw HomeKitError.invalidRequest("A characteristic condition needs accessoryId, characteristicType and value")
+            }
+            let (_, characteristic) = try findCharacteristic(accessoryId: accessoryId, type: characteristicType)
+            let convertedValue = try CharacteristicMapper.convertValue(value, for: characteristic)
+            return HMEventTrigger.predicateForEvaluatingTrigger(characteristic, relatedBy: relation, toValue: convertedValue)
         }
     }
 
@@ -1898,7 +1892,7 @@ class HomeKitManager: NSObject, ObservableObject {
         // Parse recurrences
         let recurrences = parseRecurrences(from: params)
 
-        let predicate = try buildPredicate(from: params["conditions"] as? [[String: Any]])
+        let predicate = try buildPredicate(from: params["conditions"])
 
         // Use the extended init with endEvents and recurrences (iOS 11+)
         let trigger = HMEventTrigger(
@@ -2036,7 +2030,7 @@ class HomeKitManager: NSObject, ObservableObject {
         }
         let events = try parseEvents(from: eventsParams)
         let endEvents = try parseEvents(from: params["endEvents"] as? [[String: Any]] ?? [])
-        let predicate = try buildPredicate(from: params["conditions"] as? [[String: Any]])
+        let predicate = try buildPredicate(from: params["conditions"])
         let recurrences = parseRecurrences(from: params)
         let executeOnce = params["executeOnce"] as? Bool ?? false
 
@@ -2390,24 +2384,33 @@ class HomeKitManager: NSObject, ObservableObject {
             .sorted().joined(separator: "\n")
     }
 
+    /// The conditions as a tree, read the same way for both sides of the
+    /// comparison. Parts of a group are unordered, like the list itself.
     private func conditionsKey(_ predicate: NSPredicate?) -> String {
+        AutomationConditionModel.from(predicate: predicate).map(conditionKey).sorted().joined(separator: "\n")
+    }
+
+    private func conditionKey(_ condition: AutomationConditionModel) -> String {
+        if let children = condition.children {
+            let parts = children.map(conditionKey).sorted().joined(separator: ";")
+            return "\(condition.logicalOperator ?? "")(\(parts))"
+        }
         let timeKey = { (time: [String: Int]?) -> String in
             (time ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ",")
         }
-        return AutomationConditionModel.from(predicate: predicate).map { condition -> String in
-            [
-                condition.type,
-                condition.accessoryId ?? "",
-                condition.characteristicType ?? "",
-                condition.comparisonOperator ?? "",
-                valueKey(condition.value?.toFoundation()),
-                timeKey(condition.beforeTime),
-                timeKey(condition.afterTime),
-                condition.beforeEvent ?? "",
-                condition.afterEvent ?? "",
-                condition.type == "unknown" ? condition.predicateFormat ?? "" : "",
-            ].joined(separator: "|")
-        }.sorted().joined(separator: "\n")
+        return [
+            condition.type,
+            condition.accessoryId ?? "",
+            condition.characteristicType ?? "",
+            condition.comparisonOperator ?? "",
+            valueKey(condition.value?.toFoundation()),
+            timeKey(condition.beforeTime),
+            timeKey(condition.afterTime),
+            condition.beforeEvent ?? "",
+            condition.afterEvent ?? "",
+            condition.offsetMinutes.map(String.init) ?? "",
+            condition.type == "unknown" ? condition.predicateFormat ?? "" : "",
+        ].joined(separator: "|")
     }
 
     private func writesKey(_ writes: [AutomationWrite]) -> String {

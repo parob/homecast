@@ -965,7 +965,10 @@ class HomeKitBridge: NSObject, ObservableObject, HomeKitManagerDelegate {
         await homeKitManager.waitForReady()
         let automations = try homeKitManager.listAutomations(homeId: homeId)
         return [
-            "automations": automations.map { $0.toJSON().toFoundation() }
+            "automations": automations.map { $0.toJSON().toFoundation() },
+            // Said here too, so a home with no automations yet still tells a
+            // caller this relay reads and writes condition groups.
+            "conditionGroups": true,
         ]
     }
 
