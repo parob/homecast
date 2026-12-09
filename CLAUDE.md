@@ -279,7 +279,7 @@ for silent handshakes, reconnects, explicit closes and late callbacks.
 | `app-ios-macos/Sources/VirtualCamera/HAPAccessoryServer.swift` | A HomeKit accessory served by the Mac: announcing, pairing, encrypted sessions |
 | `app-ios-macos/Sources/VirtualCamera/HAPPrimitives.swift` | TLV8, SRP-6a and the modular arithmetic it needs, key derivation and sealing |
 | `app-ios-macos/Sources/VirtualCamera/VirtualCamera.swift` | The camera accessory, its picture sources, and the clock test card |
-| `app-ios-macos/Sources/Server/VirtualCameraManager.swift` | Which virtual cameras this Mac hosts; the per-Mac switch |
+| `app-ios-macos/Sources/Server/AppleHomeManager.swift` | The HomeKit bridges this Mac hosts for Apple Home, one per home |
 | `app-ios-macos/Sources/Server/MQTTBridge.swift` | HomeKit ↔ MQTT bridge (state publish, command subscribe) |
 | `app-ios-macos/Sources/Server/MQTTClient.swift` | MQTT 3.1.1 client (NWConnection-based) |
 | `app-ios-macos/Sources/Server/MQTTDiscovery.swift` | Home Assistant MQTT auto-discovery config generator |
@@ -1501,62 +1501,104 @@ The web half degrades on an older server: the relay list, the allowance and the
 `relayId` mutation are separate documents, so a missing field fails only them and the
 dialog falls back to its region dropdown.
 
-## Virtual cameras
+## Apple Home: Homecast's own things in the Home app
 
-Apple's Home app shows an arbitrary picture in exactly one place: a camera tile. A
-**virtual camera** is a HomeKit camera accessory that Homecast itself serves, whose
-picture is whatever Homecast draws. It appears among the home's own tiles, for every
-member. The first source is a clock, the test card; the point is that anything Homecast
-can render can be put there.
-
-The cameras sit behind one **bridge**, which is the thing a person adds to their home.
-After that Homecast adds and removes what the bridge holds and Apple Home follows by
-itself. The same bridge can hold other kinds of accessory (see below), so "virtual
-camera" names where this started, not where it ends.
+Apple's Home app shows an arbitrary picture in exactly one place: a camera tile. So a
+**tile** is a HomeKit camera accessory that Homecast itself serves, whose picture is
+whatever Homecast draws. Virtual accessories can be served the same way, as a switch, a
+sensor, a set of switches or a slider. They all sit behind one **bridge** per home,
+which is the thing a person adds; after that Homecast adds and removes what the bridge
+holds and Apple Home follows by itself.
 
 This is the opposite direction from the Cameras feature below. That one *reads* real
-cameras out of Apple Home; this one *adds* a camera to it.
+cameras out of Apple Home; this one *adds* things to it. (The code still says
+`VirtualCamera` in places: that names where it started.)
 
-### It only works on a Mac in the house
+It is built behind a flag that is off (`APPLE_HOME` on the server). Design note, the
+measurements and the customer pages waiting to be published:
+`homecast-cloud/docs/internal/apple-home/`.
 
-The home's hub talks to an accessory on its own network and nowhere else. HomeKit's
-discovery browses `_hap._tcp` in `local` only (read out of CoreHAP, 2026-12-04), so
-there is no DNS, VPN or cloud route by which a camera hosted elsewhere becomes
-reachable. A relay Homecast operates could have the camera *added* to a customer's home
-by its Apple ID, and the customer would then see "No Response" forever.
+### Three separate things
 
-So a managed relay says it cannot: the bridge answers `{supported: false}` when
-`AppConfig.cameraEngineEnabled` is set, and launch never starts a camera there. A
-self-hosted relay, Community or cloud, is a Mac on the home's network, and can.
+1. **Tiles and virtual accessories are Homecast's own.** Made, changed and deleted in
+   Homecast whether or not the home is in Apple Home.
+2. **Showing one in Apple Home is a flag on it** (`appleHome: true`).
+3. **The connection** is made once per home, by a person at home, and the bridge is
+   added **empty** (tried 2026-12-09: it pairs with nothing in it, and what is added
+   afterwards appears).
+
+### Who hosts the bridge, and where it is reached
+
+The relay Mac hosts it. Who the bridge is (its id, setup code, signing key) is minted and
+kept by the **server**, sealed, and handed to whichever relay is the home's operator, so a
+standby that takes over is the same accessory to Apple.
+
+- **A relay in the house** listens and announces on its own network.
+- **A relay Homecast runs** is not in the house. HomeKit only *discovers* accessories on
+  the home's own network, but it will *connect* to wherever the announcement points. So
+  the bridge listens on nothing, dials out to the **front door** (a public address, one
+  port per home), leaves spare connections waiting there, and serves whichever hub the
+  front door joins to one. Only the announcement happens in the house, made by the
+  Homecast app on an iPhone, iPad or Apple TV there.
+
+Measured with real home hubs in two households (December 2026): a hub finds the bridge
+from an iPhone app's announcement alone, within a second of it being added; held at the
+front door, it does not notice a relay restart of up to 40 seconds; cut for longer, it
+came back by itself every time in one household and three times in five in the other,
+which is why something in the house must be able to announce.
 
 ### A Mac cannot add it; a person with an iPhone does
 
 Hosting an accessory and adding one are different things. No Mac can add an accessory to
-a home, macOS 27 included: `HMAccessorySetupManager` exists there but
-`isSupported` is hard-coded false and the service behind it is absent (measured on
-27.2.1). The customer adds the camera from their iPhone or iPad, by scanning the QR code
-or typing the setup code, and accepts Apple's "uncertified accessory" warning.
+a home, macOS 27 included. The customer adds it from an iPhone or iPad by typing the
+setup code into Apple's sheet, which the app can open (`appleHome.addAccessory`) and
+cannot fill in. Apple warns that the accessory is uncertified.
 
-The setup code is a secret for whoever is at that Mac. It goes to the web app on request
-and is **never logged**: logs are shipped to the cloud.
+### Rules that are load-bearing
 
-### What is built, and what is not
+- **The setup code and what a bridge remembers are secrets.** Never logged. The Mac does
+  not hand the code out at all (the server shows it to an admin while a home is being
+  added); the calls that carry a bridge's state are recorded without their contents in
+  the Mac's log, the web app's activity log and the server's debug log.
+- **Homecast's own accessories come back from Apple.** A relay lists a home's accessories
+  from HomeKit, and the bridge's are among them. `HMHome.listedAccessories` leaves them
+  out (by serial number, `AppleHomeOwnRule`). Use it, never `.accessories`, or every
+  virtual switch shows twice and tiles are captured as cameras.
+- **A hub cannot be recognised by who it is.** Every device on the owner's Apple Account
+  connects with the same identity, and the controllers a home registers afterwards are
+  its other members. "The hub is connected" is read from a session that stays
+  (`steadySessionCount`), not from a count of controllers.
+- **A changed list reaches the hub only if it is told.** It learns from the announcement.
+  Where nothing announces, the bridge drops the connections still holding the old list
+  eight seconds after a change, and the hub is back within a second and reads it
+  (`dropThoseHoldingAnOldList`).
+- **A refused dial must be given up on.** `NWConnection` leaves a refused connection
+  `.waiting` for the network to change, which a front door coming back is not.
+- **The front-door pass is asked for when used, never kept.** It is replaced every time
+  the relay is told what to host and expires after two days.
+- **One bridge is hosted once.** A home has more than one id; the same bridge under two
+  is two accessories claiming to be one.
 
-| Built | Not yet |
-|---|---|
-| The accessory server: Bonjour announcement, pair-setup, pair-verify, sessions, pairings, the camera's database, still pictures | Live video in the app. Opening the tile asks for a stream and the camera declines it; an experiment in the harness answers it (below) |
-| The clock source, drawn with Core Graphics; `StoredImageSource` for a picture handed in | Pictures drawn by the web app |
-| Bridge methods `virtualCamera.status`, `virtualCamera.set {enabled}`, `virtualCamera.forgetHome` | Any interface in the web app: there is no way to switch it on from the product yet |
-| `VirtualBridge`: one pairing, any number of `BridgedItem`s, added and removed while it runs | A list of items that comes from anywhere but code: the app's bridge holds the clock and nothing else |
-| | Anything but cameras in the app. The other kinds exist only in the harness |
+### Files
 
-The bridge's identity (its id, long-term key, setup code and the controllers it is paired
-with) is `VirtualCameras/bridge.json` in Application Support, and the number each item was
-given is `bridge.items.json` beside it. Deleting either makes the home's accessories
-strangers: the bridge must be removed in Apple Home and added again.
+| File | Purpose |
+|------|---------|
+| `Sources/VirtualCamera/HAPAccessoryServer.swift` | The accessory protocol: pairing, sessions, the list, the front door |
+| `Sources/VirtualCamera/VirtualCamera.swift` | `VirtualBridge`: one pairing, any number of items, what it remembers |
+| `Sources/VirtualCamera/AppleHomeItems.swift` | Tiles, switches, sensors, modes, numbers; which accessories are Homecast's own |
+| `Sources/VirtualCamera/LiveStill.swift` | Live video of a still picture, direct or through the front door |
+| `Sources/Server/AppleHomeManager.swift` | One bridge per home: told what to host, reports how it stands |
+| `Sources/Server/AppleHomeAnnouncer.swift` | The announcement made on a bridge's behalf; Apple's sheet |
+| `scripts/virtual-camera/main.swift` | Command-line harness built from the same files (`HOMECAST_FRONT_DOOR` hosts through a front door) |
+| `app-tvos/` | Homecast for Apple TV: announces a home's bridge; no sign-in |
 
-The app's bridge has **only ever run in the command-line harness**. Both apps build with
-it; nobody has yet switched it on inside Homecast.
+Bridge methods: `appleHome.serveAll|serve|stop|setThings|setValue|setPicture|setOwnSerials|status`
+(a relay hosting), `appleHome.announce|stopAnnouncing|addAccessory` (a device in the
+house). Events: `appleHome.changed`, `appleHome.write`.
+
+Not yet tried on real devices: hosting from inside the app (every measurement used the
+harness), Apple's sheet opened from inside Homecast, the app woken by a push to announce,
+and the Apple TV app.
 
 ### One bridge, many accessories (measured 2026-12-05)
 
