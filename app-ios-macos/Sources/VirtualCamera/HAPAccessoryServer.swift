@@ -283,7 +283,30 @@ final class HAPAccessoryServer {
             if running, declarationChanged() {
                 trace?("declaration changed: \(replacement.count) accessories, configuration number \(identity.configurationNumber)")
                 advertise()
+                queue.asyncAfter(deadline: .now() + HAPAccessoryServer.rereadPatience) { [weak self] in self?.dropThoseHoldingAnOldList() }
             }
+        }
+    }
+
+    /// How long a controller is given to read a changed list of its own accord.
+    static var rereadPatience: TimeInterval = 8
+
+    /// A controller learns that the list changed from the announcement, and a
+    /// bridge that is not in the house may have nobody there announcing for
+    /// it. Left alone, a home hub then goes on using the old list for as long
+    /// as its connection lasts: a new tile does not appear and a removed one
+    /// reads No Response. Dropped, it is back within a second or two and
+    /// reads the list first thing (measured 2026-12-09: no re-read in 100
+    /// seconds with nothing announcing; reconnected and re-read in 1 second).
+    ///
+    /// Only the connections still holding an old list are dropped, so where
+    /// the announcement was heard nothing is interrupted.
+    private func dropThoseHoldingAnOldList() {
+        guard running else { return }
+        let current = identity.configurationNumber
+        for connection in connections.values where connection.writeKey != nil && connection.listRead != current {
+            trace?("a controller had not read the new list; dropped so that it reads it on its way back")
+            connection.network.cancel()
         }
     }
 
@@ -647,6 +670,8 @@ final class HAPAccessoryServer {
         var spare = false
         /// When its session began, once it has one.
         var sessionSince: Date?
+        /// The configuration number of the list it last read, if it has read one.
+        var listRead: Int?
         let opened = Date()
         /// Only for telling connections apart in the trace.
         let number: Int
@@ -906,7 +931,9 @@ final class HAPAccessoryServer {
                 return
             }
             switch (request.method, request.path) {
-            case ("GET", "/accessories"): reply(connection, status: 200, contentType: "application/hap+json", body: json(database()))
+            case ("GET", "/accessories"):
+                connection.listRead = identity.configurationNumber
+                reply(connection, status: 200, contentType: "application/hap+json", body: json(database()))
             case ("GET", "/characteristics"): readCharacteristics(request, connection)
             case ("PUT", "/characteristics"): writeCharacteristics(request, connection)
             case ("PUT", "/prepare"): replyStatus(connection, http: 200, hapStatus: 0)
