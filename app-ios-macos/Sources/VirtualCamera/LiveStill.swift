@@ -134,7 +134,11 @@ final class LiveStillStreamer: VirtualCameraStreamer {
     private var spare: Int32 = -1
     /// Where the bridge is reached when it is not in the house, and the shared
     /// connection video travels over in that case.
-    private let frontDoor: HAPFrontDoor?
+    /// Asked each time a stream is set up, never kept: the pass in it is
+    /// replaced every time the relay is told what to host, and one held from
+    /// when a tile was made is refused two days later.
+    private let currentDoor: () -> HAPFrontDoor?
+    private var frontDoor: HAPFrontDoor? { currentDoor() }
     private var media: FrontDoorMedia?
     /// Who the video goes to through the front door: whoever's first packet
     /// passed this stream's own check. Nil until one has.
@@ -165,9 +169,14 @@ final class LiveStillStreamer: VirtualCameraStreamer {
     private var started = Date()
     private let framesPerSecond = 4
 
-    init(source: VirtualCameraSource, frontDoor: HAPFrontDoor? = nil, log: @escaping (String) -> Void) {
+    convenience init(source: VirtualCameraSource, frontDoor: HAPFrontDoor? = nil, log: @escaping (String) -> Void) {
+        self.init(source: source, door: { frontDoor }, log: log)
+    }
+
+    /// `door` is asked for the front door as it stands whenever a stream begins.
+    init(source: VirtualCameraSource, door: @escaping () -> HAPFrontDoor?, log: @escaping (String) -> Void) {
         self.source = source
-        self.frontDoor = frontDoor
+        self.currentDoor = door
         self.log = log
     }
 

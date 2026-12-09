@@ -66,6 +66,8 @@ final class AppleHomeManager {
         let bridge: VirtualBridge
         let items: AppleHomeItems
         var reportPending = false
+        /// What it remembered when the server was last told, to tell it again only on a change.
+        var reportedState: Data?
 
         init(serving: Serving, bridge: VirtualBridge, items: AppleHomeItems) {
             self.serving = serving
@@ -168,6 +170,16 @@ final class AppleHomeManager {
             door = Door(host: host, controlPort: control, publicPort: port, pass: pass)
         }
         let given = (payload["state"] as? [String: Any]).flatMap(AppleHomeManager.remembered)
+        // One bridge is hosted once. A home can be named by more than one id
+        // (the one Apple gives it here, and Homecast's own), and the same
+        // bridge started under a second name would be two accessories
+        // claiming to be one. Whatever else is being that bridge stops first.
+        if let wanted = given?.identity.deviceID {
+            for (other, entry) in hosted where other != key && entry.bridge.remembered.identity.deviceID == wanted {
+                Log.info("the same bridge was hosted under another name for its home; that one is stopped", category: "apple-home")
+                stop(other, forget: true)
+            }
+        }
 
         if let existing = hosted[key] {
             let sameBridge = given == nil || given?.identity.deviceID == existing.bridge.remembered.identity.deviceID
@@ -187,6 +199,10 @@ final class AppleHomeManager {
             stop(key, forget: !sameBridge)
         }
         start(Serving(homeId: homeId, name: name, door: door, things: savedThings(key)), remembered: given)
+        guard hosted[key] != nil else {
+            // Said as a failure, so that nobody is shown a code for a bridge that is not there.
+            return ["supported": true, "homeId": homeId, "running": false, "error": "The bridge could not be started on this Mac."]
+        }
         return status(of: key)
     }
 
@@ -261,8 +277,6 @@ final class AppleHomeManager {
             "sessions": bridge.sessionCount,
             "steady": bridge.steadySessionCount,
             "serial": bridge.serial,
-            "setupCode": bridge.setupCode,
-            "setupURI": bridge.setupURI,
             "announcement": ["name": said.name, "port": Int(said.port), "txt": said.txt],
             "shown": entry.items.shown,
         ]
@@ -279,9 +293,15 @@ final class AppleHomeManager {
             guard let self, let entry, self.hosted[key] === entry else { return }
             entry.reportPending = false
             var payload = self.status(of: key)
-            payload.removeValue(forKey: "setupCode")
-            payload.removeValue(forKey: "setupURI")
-            if let state = AppleHomeManager.encoded(entry.bridge.remembered) { payload["state"] = state }
+            // What it remembers goes only when it has changed: it holds the
+            // setup code and the signing key, and every copy sent is one more
+            // place they have been.
+            if let state = AppleHomeManager.encoded(entry.bridge.remembered),
+               let sorted = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]),
+               sorted != entry.reportedState {
+                entry.reportedState = sorted
+                payload["state"] = state
+            }
             self.push?("appleHome.changed", payload)
         }
     }
@@ -306,7 +326,7 @@ final class AppleHomeManager {
                                    log: { message in Log.info(message, category: "apple-home") })
         let items = AppleHomeItems(bridge: bridge)
         items.makeStreamer = { source, id in
-            LiveStillStreamer(source: source, frontDoor: bridge.frontDoor,
+            LiveStillStreamer(source: source, door: { [weak bridge] in bridge?.frontDoor },
                               log: { message in Log.info("\(id): \(message)", category: "apple-home") })
         }
         let entry = Hosted(serving: serving, bridge: bridge, items: items)

@@ -182,10 +182,13 @@ class HomeKitBridge: NSObject, ObservableObject, HomeKitManagerDelegate {
         print("[HomeKitBridge] Handling method: \(method), callbackId: \(callbackId)")
 
         let isDebugMethod = method.hasPrefix("debug.")
+        // What a bridge is told to be holds its setup code and its signing
+        // key. That these calls happened is recorded; what was in them is not.
+        let carriesSecrets = method == "appleHome.serveAll" || method == "appleHome.serve"
 
         Task { @MainActor in
             if !isDebugMethod {
-                self.recordRelayLog(method: method, direction: "REQ", payload: payload)
+                self.recordRelayLog(method: method, direction: "REQ", payload: carriesSecrets ? nil : payload)
             }
 
             let startTime = CFAbsoluteTimeGetCurrent()
@@ -197,7 +200,7 @@ class HomeKitBridge: NSObject, ObservableObject, HomeKitManagerDelegate {
 
                 if !isDebugMethod {
                     let durationMs = Int((CFAbsoluteTimeGetCurrent() - startTime) * 1000)
-                    self.recordRelayLog(method: method, direction: "RESP", result: result, durationMs: durationMs)
+                    self.recordRelayLog(method: method, direction: "RESP", result: carriesSecrets ? nil : result, durationMs: durationMs)
                 }
 
                 self.sendSuccess(callbackId: callbackId, result: result)
@@ -491,7 +494,11 @@ class HomeKitBridge: NSObject, ObservableObject, HomeKitManagerDelegate {
             #if targetEnvironment(macCatalyst)
             return ["added": false, "cancelled": false, "error": "Adding to Apple Home is done on an iPhone or iPad."]
             #else
-            let home = (payload["homeId"] as? String).flatMap { UUID(uuidString: $0) }
+            // Only a home this device has. Given an id Apple does not know
+            // (Homecast's own, on a device that has not matched the home yet),
+            // the sheet is opened with none and asks which home.
+            let asked = (payload["homeId"] as? String).flatMap { UUID(uuidString: $0) }
+            let home = asked.flatMap { id in homeKitManager.homes.contains { $0.uniqueIdentifier == id } ? id : nil }
             return await withCheckedContinuation { continuation in
                 AppleHomeAccessorySetup.open(homeIdentifier: home) { continuation.resume(returning: $0) }
             }
