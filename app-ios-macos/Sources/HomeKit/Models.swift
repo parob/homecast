@@ -75,7 +75,7 @@ struct HomeModel: Codable {
         self.name = home.name
         self.isPrimary = home.isPrimary
         self.roomCount = home.rooms.count
-        self.accessoryCount = home.accessories.count
+        self.accessoryCount = home.listedAccessories.count
         self.isAdmin = home.homeAccessControl(for: home.currentUser).isAdministrator
         self.currentUserId = home.currentUser.uniqueIdentifier.uuidString
     }
@@ -108,7 +108,7 @@ struct RoomModel: Codable {
     init(from room: HMRoom, isDefault: Bool = false) {
         self.id = room.uniqueIdentifier.uuidString
         self.name = room.name
-        self.accessoryCount = room.accessories.count
+        self.accessoryCount = room.listedAccessories.count
         self.isDefault = isDefault
     }
 

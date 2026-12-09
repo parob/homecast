@@ -276,6 +276,10 @@ for silent handshakes, reconnects, explicit closes and late callbacks.
 | `app-ios-macos/Sources/Server/LocalHTTPServer.swift` | NWListener HTTP + WS server |
 | `app-ios-macos/Sources/Server/LocalNetworkBridge.swift` | Swift ↔ JS bridge for external clients |
 | `app-ios-macos/Sources/Server/RelayDiscovery.swift` | NWBrowser — finds relays on the LAN (iOS; no-op on the Mac) |
+| `app-ios-macos/Sources/VirtualCamera/HAPAccessoryServer.swift` | A HomeKit accessory served by the Mac: announcing, pairing, encrypted sessions |
+| `app-ios-macos/Sources/VirtualCamera/HAPPrimitives.swift` | TLV8, SRP-6a and the modular arithmetic it needs, key derivation and sealing |
+| `app-ios-macos/Sources/VirtualCamera/VirtualCamera.swift` | The camera accessory, its picture sources, and the clock test card |
+| `app-ios-macos/Sources/Server/AppleHomeManager.swift` | The HomeKit bridges this Mac hosts for Apple Home, one per home |
 | `app-ios-macos/Sources/Server/MQTTBridge.swift` | HomeKit ↔ MQTT bridge (state publish, command subscribe) |
 | `app-ios-macos/Sources/Server/MQTTClient.swift` | MQTT 3.1.1 client (NWConnection-based) |
 | `app-ios-macos/Sources/Server/MQTTDiscovery.swift` | Home Assistant MQTT auto-discovery config generator |
@@ -1496,6 +1500,272 @@ slot or queues.
 The web half degrades on an older server: the relay list, the allowance and the
 `relayId` mutation are separate documents, so a missing field fails only them and the
 dialog falls back to its region dropdown.
+
+## Apple Home: Homecast's own things in the Home app
+
+Apple's Home app shows an arbitrary picture in exactly one place: a camera tile. So a
+**tile** is a HomeKit camera accessory that Homecast itself serves, whose picture is
+whatever Homecast draws. Virtual accessories can be served the same way, as a switch, a
+sensor, a set of switches or a slider. They all sit behind one **bridge** per home,
+which is the thing a person adds; after that Homecast adds and removes what the bridge
+holds and Apple Home follows by itself.
+
+This is the opposite direction from the Cameras feature below. That one *reads* real
+cameras out of Apple Home; this one *adds* things to it. (The code still says
+`VirtualCamera` in places: that names where it started.)
+
+It is built behind a flag that is off (`APPLE_HOME` on the server). Design note, the
+measurements and the customer pages waiting to be published:
+`homecast-cloud/docs/internal/apple-home/`.
+
+### Three separate things
+
+1. **Tiles and virtual accessories are Homecast's own.** Made, changed and deleted in
+   Homecast whether or not the home is in Apple Home.
+2. **Showing one in Apple Home is a flag on it** (`appleHome: true`).
+3. **The connection** is made once per home, by a person at home, and the bridge is
+   added **empty** (tried 2026-12-09: it pairs with nothing in it, and what is added
+   afterwards appears).
+
+### Who hosts the bridge, and where it is reached
+
+The relay Mac hosts it. Who the bridge is (its id, setup code, signing key) is minted and
+kept by the **server**, sealed, and handed to whichever relay is the home's operator, so a
+standby that takes over is the same accessory to Apple.
+
+- **A relay in the house** listens and announces on its own network.
+- **A relay Homecast runs** is not in the house. HomeKit only *discovers* accessories on
+  the home's own network, but it will *connect* to wherever the announcement points. So
+  the bridge listens on nothing, dials out to the **front door** (a public address, one
+  port per home), leaves spare connections waiting there, and serves whichever hub the
+  front door joins to one. Only the announcement happens in the house, made by the
+  Homecast app on an iPhone or iPad there. (An Apple TV app that does the same with no
+  sign-in is parked on the branch `feat/apple-home-tv`.)
+
+Measured with real home hubs in two households (December 2026): a hub finds the bridge
+from an iPhone app's announcement alone, within a second of it being added; held at the
+front door, it does not notice a relay restart of up to 40 seconds; cut for longer, it
+came back by itself every time in one household and three times in five in the other,
+which is why something in the house must be able to announce.
+
+### A Mac cannot add it; a person with an iPhone does
+
+Hosting an accessory and adding one are different things. No Mac can add an accessory to
+a home, macOS 27 included. The customer adds it from an iPhone or iPad by typing the
+setup code into Apple's sheet, which the app can open (`appleHome.addAccessory`) and
+cannot fill in. Apple warns that the accessory is uncertified.
+
+### Rules that are load-bearing
+
+- **The setup code and what a bridge remembers are secrets.** Never logged. The Mac does
+  not hand the code out at all (the server shows it to an admin while a home is being
+  added); the calls that carry a bridge's state are recorded without their contents in
+  the Mac's log, the web app's activity log and the server's debug log.
+- **Homecast's own accessories come back from Apple.** A relay lists a home's accessories
+  from HomeKit, and the bridge's are among them. `HMHome.listedAccessories` leaves them
+  out (by serial number, `AppleHomeOwnRule`). Use it, never `.accessories`, or every
+  virtual switch shows twice and tiles are captured as cameras.
+- **A hub cannot be recognised by who it is.** Every device on the owner's Apple Account
+  connects with the same identity, and the controllers a home registers afterwards are
+  its other members. "The hub is connected" is read from a session that stays
+  (`steadySessionCount`), not from a count of controllers.
+- **A changed list reaches the hub only if it is told.** It learns from the announcement.
+  Where nothing announces, the bridge drops the connections still holding the old list
+  eight seconds after a change, and the hub is back within a second and reads it
+  (`dropThoseHoldingAnOldList`).
+- **A refused dial must be given up on.** `NWConnection` leaves a refused connection
+  `.waiting` for the network to change, which a front door coming back is not.
+- **The front-door pass is asked for when used, never kept.** It is replaced every time
+  the relay is told what to host and expires after two days.
+- **One bridge is hosted once.** A home has more than one id; the same bridge under two
+  is two accessories claiming to be one.
+
+### Files
+
+| File | Purpose |
+|------|---------|
+| `Sources/VirtualCamera/HAPAccessoryServer.swift` | The accessory protocol: pairing, sessions, the list, the front door |
+| `Sources/VirtualCamera/VirtualCamera.swift` | `VirtualBridge`: one pairing, any number of items, what it remembers |
+| `Sources/VirtualCamera/AppleHomeItems.swift` | Tiles, switches, sensors, modes, numbers; which accessories are Homecast's own |
+| `Sources/VirtualCamera/LiveStill.swift` | Live video of a still picture, direct or through the front door |
+| `Sources/Server/AppleHomeManager.swift` | One bridge per home: told what to host, reports how it stands |
+| `Sources/Server/AppleHomeAnnouncer.swift` | The announcement made on a bridge's behalf; Apple's sheet |
+| `scripts/virtual-camera/main.swift` | Command-line harness built from the same files (`HOMECAST_FRONT_DOOR` hosts through a front door) |
+
+Bridge methods: `appleHome.serveAll|serve|stop|setThings|setValue|setPicture|setOwnSerials|status`
+(a relay hosting), `appleHome.announce|stopAnnouncing|addAccessory` (a device in the
+house). Events: `appleHome.changed`, `appleHome.write`.
+
+Not yet tried on real devices: hosting from inside the app (every measurement used the
+harness), Apple's sheet opened from inside Homecast, and the app woken by a push to
+announce.
+
+### One bridge, many accessories (measured 2026-12-05)
+
+`VirtualBridge.setItems(_:)` replaces what the bridge holds. A home that has the bridge
+reads the new list and adds or removes accessories itself: a camera appeared in Apple
+Home 8 seconds after it was listed and left 13 seconds after it was dropped, with nobody
+near a phone. 146 accessories on one bridge were accepted (Apple's limit is 150); adding
+110 at once took 13 seconds.
+
+What that makes true, and each of these was seen rather than read:
+
+- **A removed accessory loses its room.** Apple Home keeps its identity
+  (`uniqueIdentifier` is the same when it returns) but it comes back in the bridge's
+  room, and anything in Apple Home that used it has lost it. So "hide" and "remove" are
+  the same thing and neither is free.
+- **So the bridge must start with the list it had.** If it ever comes up holding fewer
+  items than the home knows, Apple Home deletes the missing ones within about 12
+  seconds. The list has to be kept by the Mac, in full, and be in place before
+  `start()`. It cannot wait for the web app to load and say what the tiles are. A bridge
+  that is simply not running is harmless: stopped for over a minute, all 46 accessories
+  read "No Response", none was removed, and they were back in their rooms within
+  seconds of it starting.
+- **An item's number is its own for ever.** `bridge.items.json` never gives a number to
+  something else, including after the item is removed.
+- **Homecast can put an accessory in its room.** The relay Mac has HomeKit access, and
+  `HMHome.assignAccessory(_:to:)` works on our own bridged accessories (a probe signed as
+  Homecast moved two). That is how a tile lands in the right room when it is added, and
+  how its room can be put back after a removal.
+- **A rename follows until a person renames it.** A new name reaches Apple Home in
+  seconds, because names are part of the fingerprint below. Once someone renames the
+  accessory in Apple Home, theirs wins and ours is ignored.
+- **The relay will see its own accessories.** They are part of the home, so
+  `HomeKitManager` lists them like any other: without a filter (manufacturer `Homecast`,
+  serial starting with the bridge's id) a virtual switch shows twice in Homecast,
+  publishes twice to MQTT, and a write can echo. Nothing filters them yet.
+- **Events reach only controllers that are connected.** A phone or a Mac hangs up after
+  five idle seconds, so a doorbell press with nobody connected is told to nobody (the
+  trace says `sent to 0 controller(s)`). A home hub stays connected. Notifications,
+  Apple automations that start from one of our sensors, and viewing away from home all
+  need a hub, and **none of those has been tried**: there was no hub on the test network.
+  Apple will not even create such an automation without one (`HMErrorDomain 91`, "No
+  HomeHub"). A scene needs no hub: one made in the test home set a bridged switch when run.
+
+Other kinds, tried in the harness only (`scripts/virtual-camera/main.swift`), all accepted
+by Apple Home with the right service and value: switch, outlet, button, doorbell on a
+camera, motion, occupancy, contact, leak, smoke, temperature, humidity, light, air
+quality, CO2, lightbulb with brightness, thermostat, valve, fan, window covering, lock,
+garage door, security system, and several switches in one accessory. Values set from the
+Apple side reached the bridge. Two things found on the way:
+
+- Since iOS 16 Home names every service after its accessory. A switch inside a
+  multi-switch accessory needs **Configured Name** (`E3`) as well as Name, or all of
+  them are called the same thing.
+- Locks, garage doors and security systems are refused, read and write, with
+  `HMErrorCodeDeviceLocked` (82) while the device asking is locked. That is Apple's
+  guard on those kinds, not a fault in the accessory.
+
+### Opening a tile: an experiment, in the harness only
+
+Opening a camera tile asks for live video. As the app is built, the camera answers the
+setup request with an error and Apple gives up within a tenth of a second
+(`HMErrorDomain 14` from `HMCameraStreamControl`), rather than hanging.
+
+**Error 14 is `HMErrorCodeAccessoryIsBusy`, and the Home app says so.** Seen by a person on
+2026-12-06: a tile that declines shows a message that the camera is in use and can be
+viewed by one device at a time. The trace for it is four or five setup requests to the
+same camera inside a second, each declined and each followed by Apple's "end". So a
+decline is not a quiet no: every tile in the app as built would open to a message that
+is untrue. Live video is therefore part of the feature, not an extra. Whether the other
+statuses a camera may answer with (`busy` is 1, we send 2) read any better has not been
+tried.
+
+`scripts/virtual-camera/LiveStill.swift` answers it instead, with the tile's own picture
+sent as H.264 at four frames a second: VideoToolbox for the encoding, RFC 6184
+packetisation, and SRTP/SRTCP written out by hand because nothing in the SDK does them
+(its key derivation is checked against RFC 3711's vectors: `hap-harness x
+--srtp-self-test`). An item listed with `"live": true` uses it. Apple started the stream,
+kept it open for as long as it was wanted, and its receiver reports, which only open with
+the session's keys, said it had accepted 565 of the 567 packets sent and lost none.
+
+**Nobody has seen it in the Home app.** The Mac's screen was locked when it ran, and a
+photograph of the `HMCameraView` comes out blank either way. What stands in for a look:
+`--stream-self-test <out.png>` runs the real encoder and packetiser, puts the packets
+back together as a receiver would, decodes them and writes the picture, and the picture
+is right. `check.sh` runs both self-tests. So the stream carries the picture and Apple
+accepts the stream; the one link not yet seen is the Home app drawing it.
+
+Left running (2026-12-05), one stream lasted 2 hours 5 minutes and 119,763 packets with
+none lost, while Apple also fetched a picture from each of 26 cameras every 30 seconds:
+6,526 pictures, none failed, memory between 100 and 175 MB with no steady climb. That
+stream crossed the 16-bit sequence wrap, which is where SRTP's rollover counter comes
+in. **The counter belongs to the stream, not the streamer:** each stream has new keys and
+the home counts wraps from nought, so `startLocked` resets it. Before that fix a stream
+opened after one of 65,536 packets or more would have failed every packet's check. The
+fix has not been run against Apple; `LIVE_FIRST_SEQUENCE=65500` starts the counter just
+short of the wrap so that takes seconds instead of an hour.
+
+A controller that vanishes never says "end", so the streamer stops itself after thirty
+seconds without a receiver report.
+
+**The still and the video are seen in different places, so they can be different drawings.**
+A room's Cameras strip in the Mac's Home app shows the still, cropped to fill its cell from
+the centre: a tall cell (about 4:3) keeps the middle three quarters of the width, a short
+one (about 8:3) the middle two thirds of the height, and the picture's age is printed over
+the bottom left (measured from a screenshot, 2026-12-06; the request is 1280x720 whatever
+the cell). A drawing that uses the whole frame is cut off there. So the still should keep
+everything inside the centre 960x480 of 1280x720, clear of that corner, and the video,
+which is what an opened tile shows, can use the whole frame. The harness does this with
+an item's `"glance"` path. What an iPhone crops has not been measured.
+
+The app reaches it through one seam: `BridgedItem.camera(…, streamer:)` and the
+`VirtualCameraStreamer` protocol. With no streamer, which is all the app passes, a camera
+declines exactly as before. Moving the experiment into the app means doing AES counter
+mode without CommonCrypto if `Sources/VirtualCamera/` is to keep its four dependencies.
+
+### What Apple Home insists on (found on a real iPhone, 2026-12-05)
+
+**Home pairs with a thinly declared camera and then never asks it for a picture.** The
+tile reads "No Response" and nothing in the pairing fails. Declared with one stream,
+three sizes at 15 frames a second and no microphone, Home paired, read the description,
+wrote "active", and went quiet; so did a hap-nodejs camera declared the same way. Declared
+the way homebridge-camera-ffmpeg declares one — two stream services, eleven sizes at 30
+frames a second, AAC-ELD audio and the Microphone service that comes with it — Home
+fetched a still within seconds and then every ten. Which of those differences it actually
+requires has not been separated; keep all of them. A home hub is **not** needed for this:
+it was measured in a new home with none.
+
+**Numbers are positions, and a home remembers them.** Every service and characteristic
+gets its instance id from where it sits in the list in `VirtualCamera.swift`. Inserting
+one above existing entries renumbers what follows, and a home that already holds the
+camera then stops asking for pictures. Add new services at the end and new
+characteristics at the end of their service.
+
+**A changed declaration has to be announced.** A controller rereads what an accessory
+offers only when the configuration number in its Bonjour record goes up. The server keeps
+a fingerprint of the declaration in the identity file and raises the number itself when
+a paired accessory starts with a different one, so a Homecast update that changes the
+camera reaches homes that already have it. The fingerprint is the shape and the names,
+and no other value: a temperature changing must not move the number, a rename must.
+
+**What is normal and looks like a fault.** A controller hangs up five seconds after its
+last request and reconnects when it wants something; that is Apple's idle timer.
+
+**Seeing what happened.** `VirtualCamera.trace` reports every connection, request and
+reply without their contents. It is off in the app (a home polls) and on in the harness.
+On the Mac, Apple's side is visible with
+`/usr/bin/log stream --level debug --predicate 'process == "homed" AND subsystem == "com.apple.HomeKit"'`
+— the full path matters, `log` alone is a zsh builtin that prints nothing, and these
+lines are not kept, so `log show` afterwards finds none. A phone that sits on "setting
+up" with **no connection in the trace** cannot reach the Mac: guest and hotel Wi-Fi pass
+the announcement and block the connection.
+
+### Nothing here depends on the app, on purpose
+
+`Sources/VirtualCamera/` uses Foundation, CryptoKit, Network and Core Graphics only. That
+is what lets the same files build three ways: into the app, into the `VirtualCameraCore`
+package target for `swift test`, and into a command-line harness. CryptoKit has no
+big-integer arithmetic and SRP needs a 3072-bit modular exponentiation, so
+`HAPMontgomery` supplies exactly that and no more.
+
+The answer key is not ours. The unit tests compare against values produced by
+fast-srp-hap and hap-nodejs, and `scripts/virtual-camera/check.sh` has a controller built
+on those libraries pair with the real server, open a session and fetch a picture. Run it
+after any change to pairing or framing; it needs Homebridge installed for its libraries
+and is not part of CI. What neither covers is Apple's own Home app, which is the only
+judge that matters: check a change on a real iPhone before calling it working. Both
+passed while Home was showing "No Response".
 
 ## Cameras are a managed-relay feature
 

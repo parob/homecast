@@ -136,7 +136,7 @@ class HomeKitManager: NSObject, ObservableObject {
         var cache: [UUID: AccessoryEventContext] = [:]
         for home in homes {
             let homeId = home.uniqueIdentifier.uuidString
-            for accessory in home.accessories {
+            for accessory in home.listedAccessories {
                 let roomId = accessory.room?.uniqueIdentifier.uuidString
                 let accessoryServiceIds = Set(accessory.services.map { $0.uniqueIdentifier })
                 var serviceGroupIds: [String] = []
@@ -176,7 +176,7 @@ class HomeKitManager: NSObject, ObservableObject {
         print("[HomeKit] 🔔 Starting observation for \(totalAccessories) accessories across \(homes.count) homes...")
 
         for home in homes {
-            for accessory in home.accessories {
+            for accessory in home.listedAccessories {
                 observeAccessory(accessory)
             }
         }
@@ -232,7 +232,7 @@ class HomeKitManager: NSObject, ObservableObject {
 
         // Disable notifications and clear delegates from all observed accessories
         for home in homes {
-            for accessory in home.accessories {
+            for accessory in home.listedAccessories {
                 if observedAccessories.contains(accessory.uniqueIdentifier) {
                     for service in accessory.services {
                         if service.serviceType == HMServiceTypeAccessoryInformation { continue }
@@ -339,7 +339,7 @@ class HomeKitManager: NSObject, ObservableObject {
     /// if it succeeds, HomeKit flips isReachable → true and fires the delegate.
     private func probeUnreachableAccessories() async {
         guard bulkWritesInFlight == 0 else { return }
-        let unreachable = homes.flatMap { $0.accessories }.filter { !$0.isReachable }
+        let unreachable = homes.flatMap { $0.listedAccessories }.filter { !$0.isReachable }
         guard !unreachable.isEmpty else { return }
 
         var probed = 0
@@ -392,7 +392,7 @@ class HomeKitManager: NSObject, ObservableObject {
             if !onlyUnread { lastFullRefreshAt = Date() }
         }
 
-        let allAccessories = homes.flatMap { $0.accessories }
+        let allAccessories = homes.flatMap { $0.listedAccessories }
 
         // Collect characteristics with their current cached values
         var toRefresh: [(characteristic: HMCharacteristic, accessory: HMAccessory, oldValue: Any?)] = []
@@ -471,7 +471,7 @@ class HomeKitManager: NSObject, ObservableObject {
         let failedAccessories = attemptedAccessories.subtracting(succeededAccessories)
         if !failedAccessories.isEmpty {
             let failedNames = failedAccessories.compactMap { uuid in
-                homes.flatMap { $0.accessories }.first(where: { $0.uniqueIdentifier == uuid })?.name
+                homes.flatMap { $0.listedAccessories }.first(where: { $0.uniqueIdentifier == uuid })?.name
             }
             print("[HomeKit] 🔴 Refresh: \(failedAccessories.count) accessor(y|ies) had ALL reads fail → \(failedNames.prefix(5).joined(separator: ", "))")
         }
@@ -922,7 +922,7 @@ class HomeKitManager: NSObject, ObservableObject {
             guard let home = homes.first(where: { $0.uniqueIdentifier == uuid }) else {
                 throw HomeKitError.homeNotFound(homeId)
             }
-            var accessories = home.accessories
+            var accessories = home.listedAccessories
             if let roomId = roomId, let roomUuid = UUID(uuidString: roomId) {
                 accessories = accessories.filter { $0.room?.uniqueIdentifier == roomUuid }
             }
@@ -931,7 +931,7 @@ class HomeKitManager: NSObject, ObservableObject {
             // No home filter - iterate through all homes and include homeId
             for home in homes {
                 let hid = home.uniqueIdentifier.uuidString
-                var accessories = home.accessories
+                var accessories = home.listedAccessories
                 if let roomId = roomId, let roomUuid = UUID(uuidString: roomId) {
                     accessories = accessories.filter { $0.room?.uniqueIdentifier == roomUuid }
                 }
@@ -948,7 +948,7 @@ class HomeKitManager: NSObject, ObservableObject {
         }
 
         for home in homes {
-            if let accessory = home.accessories.first(where: { $0.uniqueIdentifier == uuid }) {
+            if let accessory = home.listedAccessories.first(where: { $0.uniqueIdentifier == uuid }) {
                 return AccessoryModel(from: accessory, homeId: home.uniqueIdentifier.uuidString, reachableOverride: isEffectivelyReachable(accessory))
             }
         }
@@ -964,7 +964,7 @@ class HomeKitManager: NSObject, ObservableObject {
 
         var accessory: HMAccessory?
         for home in homes {
-            if let found = home.accessories.first(where: { $0.uniqueIdentifier == uuid }) {
+            if let found = home.listedAccessories.first(where: { $0.uniqueIdentifier == uuid }) {
                 accessory = found
                 break
             }
@@ -1226,7 +1226,7 @@ class HomeKitManager: NSObject, ObservableObject {
         // thread's back.
         var accessoriesById: [UUID: HMAccessory] = [:]
         for home in homes {
-            for accessory in home.accessories {
+            for accessory in home.listedAccessories {
                 accessoriesById[accessory.uniqueIdentifier] = accessory
             }
         }
@@ -2523,7 +2523,7 @@ class HomeKitManager: NSObject, ObservableObject {
         }
 
         for home in homesToSearch {
-            for accessory in home.accessories {
+            for accessory in home.listedAccessories {
                 guard let room = accessory.room else { continue }
                 let accRoomKey = self.roomKey(room.name, id: room.uniqueIdentifier)
                 // Must be the same name we published the accessory under, or a
@@ -2672,7 +2672,7 @@ class HomeKitManager: NSObject, ObservableObject {
                     for home in homes {
                         if let group = home.serviceGroups.first(where: { $0.uniqueIdentifier == groupUUID }) {
                             let memberIds = Set(group.services.compactMap { service in
-                                home.accessories.first(where: { $0.services.contains(service) })?.uniqueIdentifier.uuidString
+                                home.listedAccessories.first(where: { $0.services.contains(service) })?.uniqueIdentifier.uuidString
                             })
                             for memberId in memberIds {
                                 changes.append(StateSetChange(accessoryId: memberId, characteristicType: friendlyType, value: op.value))
@@ -2729,7 +2729,7 @@ class HomeKitManager: NSObject, ObservableObject {
             throw HomeKitError.invalidId(accessoryId)
         }
         for home in homes {
-            if let accessory = home.accessories.first(where: { $0.uniqueIdentifier == uuid }) {
+            if let accessory = home.listedAccessories.first(where: { $0.uniqueIdentifier == uuid }) {
                 return accessory
             }
         }
@@ -2760,7 +2760,7 @@ extension HomeKitManager: HMHomeManagerDelegate {
             // If we were already observing, re-observe new accessories
             if self.isObserving {
                 for home in manager.homes {
-                    for accessory in home.accessories {
+                    for accessory in home.listedAccessories {
                         self.observeAccessory(accessory)
                     }
                 }
@@ -2870,7 +2870,7 @@ extension HomeKitManager: HMHomeManagerDelegate {
 
     /// Refresh info characteristics (manufacturer, serial, model, firmware) at a slower rate
     func refreshInfoCharacteristics() async {
-        let allAccessories = homes.flatMap { $0.accessories }.filter { $0.isReachable }
+        let allAccessories = homes.flatMap { $0.listedAccessories }.filter { $0.isReachable }
 
         // Collect info characteristics to read
         var characteristicsToRead: [HMCharacteristic] = []

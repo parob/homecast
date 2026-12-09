@@ -149,6 +149,8 @@ class HomeKitBridge: NSObject, ObservableObject, HomeKitManagerDelegate {
     init(homeKitManager: HomeKitManager) {
         self.homeKitManager = homeKitManager
         super.init()
+        // What a hosted Apple Home bridge has to say reaches the web app as events.
+        AppleHomeManager.shared.push = { [weak self] type, payload in self?.pushEvent(type: type, payload: payload) }
         homeKitManager.delegate = self
     }
 
@@ -180,10 +182,13 @@ class HomeKitBridge: NSObject, ObservableObject, HomeKitManagerDelegate {
         print("[HomeKitBridge] Handling method: \(method), callbackId: \(callbackId)")
 
         let isDebugMethod = method.hasPrefix("debug.")
+        // What a bridge is told to be holds its setup code and its signing
+        // key. That these calls happened is recorded; what was in them is not.
+        let carriesSecrets = method == "appleHome.serveAll" || method == "appleHome.serve"
 
         Task { @MainActor in
             if !isDebugMethod {
-                self.recordRelayLog(method: method, direction: "REQ", payload: payload)
+                self.recordRelayLog(method: method, direction: "REQ", payload: carriesSecrets ? nil : payload)
             }
 
             let startTime = CFAbsoluteTimeGetCurrent()
@@ -195,7 +200,7 @@ class HomeKitBridge: NSObject, ObservableObject, HomeKitManagerDelegate {
 
                 if !isDebugMethod {
                     let durationMs = Int((CFAbsoluteTimeGetCurrent() - startTime) * 1000)
-                    self.recordRelayLog(method: method, direction: "RESP", result: result, durationMs: durationMs)
+                    self.recordRelayLog(method: method, direction: "RESP", result: carriesSecrets ? nil : result, durationMs: durationMs)
                 }
 
                 self.sendSuccess(callbackId: callbackId, result: result)
@@ -469,6 +474,70 @@ class HomeKitBridge: NSObject, ObservableObject, HomeKitManagerDelegate {
 
         case "observe.reset":
             return resetObservationTimeout()
+
+        // MARK: Apple Home (saying where a bridge is, from inside the house; see AppleHomeAnnouncer)
+        case "appleHome.announce":
+            return AppleHomeAnnouncer.shared.announce(
+                name: payload["name"] as? String ?? "Homecast",
+                host: payload["host"] as? String ?? "",
+                port: (payload["port"] as? NSNumber)?.intValue ?? 0,
+                txt: payload["txt"] as? [String: String] ?? [:],
+                seconds: (payload["seconds"] as? NSNumber)?.doubleValue ?? 30)
+        case "appleHome.stopAnnouncing":
+            AppleHomeAnnouncer.shared.stop()
+            return ["announcing": false]
+        case "appleHome.announcing":
+            return AppleHomeAnnouncer.shared.status()
+        case "appleHome.addAccessory":
+            // Apple's own Add Accessory sheet, opened over Homecast so that
+            // Homecast stays in front and goes on announcing while it is used.
+            #if targetEnvironment(macCatalyst)
+            return ["added": false, "cancelled": false, "error": "Adding to Apple Home is done on an iPhone or iPad."]
+            #else
+            // Only a home this device has. Given an id Apple does not know
+            // (Homecast's own, on a device that has not matched the home yet),
+            // the sheet is opened with none and asks which home.
+            let asked = (payload["homeId"] as? String).flatMap { UUID(uuidString: $0) }
+            let home = asked.flatMap { id in homeKitManager.homes.contains { $0.uniqueIdentifier == id } ? id : nil }
+            return await withCheckedContinuation { continuation in
+                AppleHomeAccessorySetup.open(homeIdentifier: home) { continuation.resume(returning: $0) }
+            }
+            #endif
+
+        // MARK: Apple Home (the bridges this Mac hosts; see AppleHomeManager)
+        case "appleHome.status", "appleHome.serveAll", "appleHome.serve", "appleHome.stop", "appleHome.forgetHome",
+             "appleHome.setThings", "appleHome.setValue", "appleHome.setPicture", "appleHome.setOwnSerials":
+            // Which accessories are Homecast's own matters to anything that
+            // reads a home, so the phone is told too. Hosting is the Mac's.
+            if method == "appleHome.setOwnSerials" {
+                AppleHomeManager.shared.setOwnSerials(payload["serials"] as? [String] ?? [])
+                return ["ok": true]
+            }
+            #if targetEnvironment(macCatalyst)
+            let manager = AppleHomeManager.shared
+            let homeId = payload["homeId"] as? String ?? ""
+            switch method {
+            case "appleHome.serveAll":
+                return manager.serveAll(payload["bridges"] as? [[String: Any]] ?? [], ownSerials: payload["ownSerials"] as? [String] ?? [])
+            case "appleHome.serve":
+                return manager.serve(payload)
+            case "appleHome.stop":
+                return manager.stop(homeId: homeId)
+            case "appleHome.forgetHome":
+                return manager.forgetHome(homeId: homeId)
+            case "appleHome.setThings":
+                return manager.setThings(homeId: homeId, things: payload["things"] as? [[String: Any]] ?? [])
+            case "appleHome.setValue":
+                return manager.setValue(homeId: homeId, id: payload["id"] as? String ?? "", value: payload["value"] ?? NSNull())
+            case "appleHome.setPicture":
+                return manager.setPicture(homeId: homeId, id: payload["id"] as? String ?? "",
+                                          picture: payload["picture"] as? String, glance: payload["glance"] as? String)
+            default:
+                return manager.status(homeId: payload["homeId"] as? String)
+            }
+            #else
+            return ["supported": false]
+            #endif
 
         // MARK: Cameras (cloud-managed relay only)
         case "camera.engine.set":
