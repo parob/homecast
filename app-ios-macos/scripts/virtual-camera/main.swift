@@ -5,7 +5,10 @@
 //   hap-harness <state-dir> [port]          serve a bridge holding what <state-dir>/items.json lists
 //                                           (a clock camera when there is no such file)
 //   hap-harness <state-dir> --frame <file>  draw one picture and exit (add --activity for the activity chart)
+//
+// With HOMECAST_FRONT_DOOR set, the bridge is reached through a front door instead of a port of its own.
 import CoreImage
+import CoreText
 import Foundation
 import ImageIO
 
@@ -43,10 +46,23 @@ if let flag = arguments.firstIndex(of: "--frame"), arguments.count > flag + 1 {
 }
 
 let port = arguments.count > 2 ? UInt16(arguments[2]) ?? 0 : 0
+// HOMECAST_FRONT_DOOR=<host>:<control port>:<public port>:<pass> hosts the bridge
+// the way a relay that is not in the house does: it listens on nothing and
+// announces nothing, dials the front door, and serves whoever is joined to it.
+let frontDoor: HAPFrontDoor? = {
+    guard let said = ProcessInfo.processInfo.environment["HOMECAST_FRONT_DOOR"] else { return nil }
+    let parts = said.split(separator: ":", maxSplits: 3).map(String.init)
+    guard parts.count == 4, let control = UInt16(parts[1]), let open = UInt16(parts[2]) else {
+        print("HOMECAST_FRONT_DOOR must be <host>:<control port>:<public port>:<pass>")
+        exit(2)
+    }
+    return HAPFrontDoor(host: parts[0], controlPort: control, publicPort: open, pass: parts[3])
+}()
 let bridge = VirtualBridge(
     name: "Homecast Bridge",
     storageURL: directory.appendingPathComponent("identity.json"),
     port: port,
+    frontDoor: frontDoor,
     log: { message in
         print("[bridge] \(message)")
         fflush(stdout)
@@ -241,12 +257,12 @@ func build(_ entry: [String: Any]) -> Built? {
     case "clock", "image":
         // "live": answer a request for live video with the still as slow video (see LiveStill.swift).
         let source = picture()
-        let streamer = entry["live"] as? Bool == true ? LiveStillStreamer(source: source, log: { print("[item] \(id): \($0)"); fflush(stdout) }) : nil
+        let streamer = entry["live"] as? Bool == true ? LiveStillStreamer(source: source, frontDoor: frontDoor, log: { print("[item] \(id): \($0)"); fflush(stdout) }) : nil
         item = .camera(id: id, name: name, source: still(source), streamer: streamer)
     case "activity":
         // The one tile drawn from real data: what this bridge has served.
         let source = ActivitySource()
-        let streamer = entry["live"] as? Bool == true ? LiveStillStreamer(source: source, log: { print("[item] \(id): \($0)"); fflush(stdout) }) : nil
+        let streamer = entry["live"] as? Bool == true ? LiveStillStreamer(source: source, frontDoor: frontDoor, log: { print("[item] \(id): \($0)"); fflush(stdout) }) : nil
         item = .camera(id: id, name: name, source: source, streamer: streamer)
     case "doorbell":
         // A camera with a button: a press is what makes Home send its picture as a notification.
@@ -254,13 +270,13 @@ func build(_ entry: [String: Any]) -> Built? {
                                         extras: ["minValue": 0, "maxValue": 2, "minStep": 1])
         state = pressed
         let source = picture()
-        let streamer = entry["live"] as? Bool == true ? LiveStillStreamer(source: source, log: { print("[item] \(id): \($0)"); fflush(stdout) }) : nil
+        let streamer = entry["live"] as? Bool == true ? LiveStillStreamer(source: source, frontDoor: frontDoor, log: { print("[item] \(id): \($0)"); fflush(stdout) }) : nil
         item = .camera(id: id, name: name, source: still(source), extraServices: [HAPService(type: "121", characteristics: [pressed])], streamer: streamer)
     case "motioncamera":
         let (service, characteristic) = sensor("85", "22", format: "bool", value: truth)
         state = characteristic
         let source = picture()
-        let streamer = entry["live"] as? Bool == true ? LiveStillStreamer(source: source, log: { print("[item] \(id): \($0)"); fflush(stdout) }) : nil
+        let streamer = entry["live"] as? Bool == true ? LiveStillStreamer(source: source, frontDoor: frontDoor, log: { print("[item] \(id): \($0)"); fflush(stdout) }) : nil
         item = .camera(id: id, name: name, source: source, extraServices: [service], streamer: streamer)
     case "motion":
         let (service, characteristic) = sensor("85", "22", format: "bool", value: truth)
