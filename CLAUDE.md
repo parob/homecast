@@ -1577,6 +1577,11 @@ cannot fill in. Apple warns that the accessory is uncertified.
   `.waiting` for the network to change, which a front door coming back is not.
 - **The front-door pass is asked for when used, never kept.** It is replaced every time
   the relay is told what to host and expires after two days.
+- **Checked before anything is made.** `appleHome.readiness` says whether the home has a
+  hub and whether it is connected (Apple reports that outright), whether the phone is on
+  Wi-Fi, and which Apple TVs and HomePods are on this network, matched by name against
+  the home. Only what is *known* to be wrong stops the add. Which network a hub is on is
+  not something Apple says, so that part asks and never refuses.
 - **One bridge is hosted once.** A home has more than one id; the same bridge under two
   is two accessories claiming to be one.
 
@@ -1593,8 +1598,8 @@ cannot fill in. Apple warns that the accessory is uncertified.
 | `scripts/virtual-camera/main.swift` | Command-line harness built from the same files (`HOMECAST_FRONT_DOOR` hosts through a front door) |
 
 Bridge methods: `appleHome.serveAll|serve|stop|setThings|setValue|setPicture|setOwnSerials|status`
-(a relay hosting), `appleHome.announce|stopAnnouncing|addAccessory` (a device in the
-house). Events: `appleHome.changed`, `appleHome.write`.
+(a relay hosting), `appleHome.announce|stopAnnouncing|addAccessory|readiness` (a device in
+the house). Events: `appleHome.changed`, `appleHome.write`.
 
 Not yet tried on real devices: hosting from inside the app (every measurement used the
 harness), Apple's sheet opened from inside Homecast, and the app woken by a push to
