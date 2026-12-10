@@ -668,12 +668,7 @@ final class NativeHeaderNavigator: NSObject, UINavigationControllerDelegate, UIG
             // web's own items — a bar button item belongs to one navigation
             // item at a time. Inert: the stack is back to the web controller
             // within a frame of the pop landing.
-            ghost.navigationItem.rightBarButtonItems = (web.navigationItem.rightBarButtonItems ?? []).map { item in
-                let twin = UIBarButtonItem(image: item.image, style: .plain, target: nil, action: nil)
-                twin.accessibilityLabel = item.accessibilityLabel
-                twin.tintColor = item.tintColor ?? nav.navigationBar.tintColor
-                return twin
-            }
+            ghost.navigationItem.rightBarButtonItems = BarButtonGroup.lookalikes(of: web, in: nav)
             self.ghost = ghost
             if let pushCover = pendingPushCover {
                 pendingPushCover = nil
@@ -752,14 +747,7 @@ final class NativeHeaderNavigator: NSObject, UINavigationControllerDelegate, UIG
         })
         destination.homeID = home.id
         destination.navigationItem.hidesBackButton = true
-        destination.navigationItem.rightBarButtonItems = (web.navigationItem.rightBarButtonItems ?? []).map { item in
-            let ink = item.tintColor ?? nav.navigationBar.tintColor ?? .label
-            let image = item.image?.withTintColor(ink, renderingMode: .alwaysOriginal)
-            let twin = UIBarButtonItem(image: image, style: .plain, target: nil, action: nil)
-            twin.accessibilityLabel = item.accessibilityLabel
-            twin.tintColor = ink
-            return twin
-        }
+        destination.navigationItem.rightBarButtonItems = BarButtonGroup.lookalikes(of: web, in: nav)
         ghost = destination
         nav.setViewControllers([destination, web], animated: false)
     }
@@ -2367,9 +2355,7 @@ final class WebHostingController<Content: View>: UIHostingController<Content>, P
         if !pushing {
             navigationController?.overrideUserInterfaceStyle = style
             navigationController?.navigationBar.tintColor = ink
-            moreItem.tintColor = ink
-            searchItem.tintColor = ink
-            agentItem.tintColor = ink
+            trailingGroup.ink = ink
         }
         refreshControl.tintColor = ink
         refreshIndicator.color = ink ?? .secondaryLabel
@@ -2448,35 +2434,20 @@ final class WebHostingController<Content: View>: UIHostingController<Content>, P
         // No leading button, like the Home app: navigation is the title menu.
         navigationItem.leftBarButtonItem = nil
 
-        // The same two items every time, with their menu and action updated
-        // in place: a fresh UIBarButtonItem on every model change is a
-        // replacement to the bar, and on iOS 26 a replaced glass item fades
-        // out and back in — which showed as the search and ⋯ buttons
+        // The same item every time, with its buttons shown, hidden and given
+        // their menu in place: a fresh UIBarButtonItem on every model change
+        // is a replacement to the bar, and on iOS 26 a replaced glass item
+        // fades out and back in — which showed as the search and ⋯ buttons
         // blinking whenever the stack changed under them.
-        var trailing: [UIBarButtonItem] = []
-        if model.showOverflow {
-            if let menu = Self.buildMenu(model) {
-                // The page's ⋯ menu, drawn by UIKit. Tapping the item opens the
-                // menu directly; an item calls back into the page by id.
-                moreItem.menu = menu
-                moreItem.primaryAction = nil
-            } else {
-                moreItem.menu = nil
-                moreItem.primaryAction = UIAction(image: UIImage(systemName: "ellipsis")) { _ in model.tap(.overflow) }
-            }
-            moreItem.image = UIImage(systemName: "ellipsis")
-            trailing.append(moreItem)
-        }
-        // Trailing items are laid out from the edge inwards, so this order
-        // reads search, Agent, ⋯ across the bar: the web header's own.
-        if model.showAgent {
-            agentItem.primaryAction = UIAction(image: UIImage(systemName: "sparkle")) { _ in model.tap(.agent) }
-            trailing.append(agentItem)
-        }
-        if model.showSearch {
-            searchItem.primaryAction = UIAction(image: UIImage(systemName: "magnifyingglass")) { _ in model.tap(.search) }
-            trailing.append(searchItem)
-        }
+        let overflowMenu = model.showOverflow ? Self.buildMenu(model) : nil
+        // The page's ⋯ menu, drawn by UIKit: a tap opens it directly, and an
+        // item calls back into the page by id. With no menu to draw, the tap
+        // presses the page's own ⋯ button instead.
+        trailingGroup.more.menu = overflowMenu
+        trailingGroup.more.showsMenuAsPrimaryAction = overflowMenu != nil
+        trailingGroup.onTap = { model.tap($0) }
+        trailingGroup.show(search: model.showSearch, agent: model.showAgent, more: model.showOverflow)
+        let trailing = trailingGroup.isEmpty ? [] : [trailingItem]
         if navigationItem.rightBarButtonItems ?? [] != trailing {
             navigationItem.rightBarButtonItems = trailing
         }
@@ -2564,24 +2535,116 @@ final class WebHostingController<Content: View>: UIHostingController<Content>, P
         return UIMenu(children: sections)
     }
 
-    private lazy var moreItem: UIBarButtonItem = {
-        let item = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: nil)
-        item.accessibilityLabel = "More"
-        return item
-    }()
+    private lazy var trailingGroup = BarButtonGroup()
+    private lazy var trailingItem = UIBarButtonItem(customView: trailingGroup)
+}
 
-    private lazy var searchItem: UIBarButtonItem = {
-        let item = UIBarButtonItem(primaryAction: UIAction(image: UIImage(systemName: "magnifyingglass")) { _ in })
-        item.accessibilityLabel = "Search"
-        return item
-    }()
+/// The bar's trailing buttons — search, Agent, ⋯, the web header's own order —
+/// as one group laid out here rather than three bar button items.
+///
+/// UIKit spaces separate items itself: on iOS 26 each sits 16pt from the next
+/// inside the shared glass, 56pt from one glyph to the next, and nothing an
+/// item offers moves that. `width` and the image's alignment rect were both
+/// tried and measured, 2026-12-10; neither changed a single frame. One custom
+/// view is ours to lay out, so the buttons sit `pitch` apart, and the bar
+/// still draws one glass shape round the lot.
+final class BarButtonGroup: UIStackView {
+    /// From one glyph's centre to the next. Also each button's width, so the
+    /// touch targets meet with nothing dead between them.
+    static let pitch: CGFloat = 44
 
-    /// Agent, as a button of its own rather than a row in the ⋯ menu. A tap
-    /// presses the page's Agent button, as a tap on search presses its search.
-    private lazy var agentItem: UIBarButtonItem = {
-        let item = UIBarButtonItem(primaryAction: UIAction(image: UIImage(systemName: "sparkle")) { _ in })
-        item.accessibilityLabel = "Agent"
-        return item
+    let search = BarButtonGroup.button(UIImage(systemName: "magnifyingglass"), label: "Search")
+    /// Agent, as a button of its own rather than a row in the ⋯ menu.
+    let agent = BarButtonGroup.button(BarButtonGroup.agentMark, label: "Agent")
+    let more = BarButtonGroup.button(UIImage(systemName: "ellipsis"), label: "More")
+
+    /// A tap on a button presses the page's own: search its search, Agent its
+    /// Agent. ⋯ arrives here only when it has no menu of its own to open.
+    var onTap: ((NativeHeaderModel.Control) -> Void)?
+
+    /// The colour the page asked for, or nil to take the bar's.
+    var ink: UIColor? { didSet { tintColor = ink } }
+
+    init() {
+        super.init(frame: .zero)
+        axis = .horizontal
+        spacing = 0
+        [search, agent, more].forEach(addArrangedSubview)
+        search.addAction(UIAction { [weak self] _ in self?.onTap?(.search) }, for: .primaryActionTriggered)
+        agent.addAction(UIAction { [weak self] _ in self?.onTap?(.agent) }, for: .primaryActionTriggered)
+        more.addAction(UIAction { [weak self] _ in
+            guard let self, self.more.menu == nil else { return }
+            self.onTap?(.overflow)
+        }, for: .primaryActionTriggered)
+    }
+
+    required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    var isEmpty: Bool { arrangedSubviews.allSatisfy(\.isHidden) }
+
+    func show(search: Bool, agent: Bool, more: Bool) {
+        // Only on a change: a stack view counts repeated hides, and a button
+        // hidden twice needs showing twice.
+        for (button, shown) in [(self.search, search), (self.agent, agent), (self.more, more)] where button.isHidden == shown {
+            button.isHidden = !shown
+        }
+    }
+
+    /// The buttons a controller is showing, as inert look-alikes for another
+    /// controller's bar: the bar animates between two navigation items during
+    /// a push or pop, and one with no buttons had them slide out and back.
+    /// Look-alikes, because a bar button item belongs to one navigation item.
+    static func lookalikes(of controller: UIViewController, in nav: UINavigationController) -> [UIBarButtonItem] {
+        (controller.navigationItem.rightBarButtonItems ?? []).compactMap { item in
+            guard let group = item.customView as? BarButtonGroup, !group.isEmpty else { return nil }
+            let twin = BarButtonGroup()
+            twin.show(search: !group.search.isHidden, agent: !group.agent.isHidden, more: !group.more.isHidden)
+            twin.isUserInteractionEnabled = false
+            // Fixed for the length of the transition, whatever the bar's own
+            // ink does under it.
+            twin.ink = group.ink ?? nav.navigationBar.tintColor
+            return UIBarButtonItem(customView: twin)
+        }
+    }
+
+    private static func button(_ image: UIImage?, label: String) -> UIButton {
+        var configuration = UIButton.Configuration.plain()
+        configuration.image = image
+        configuration.contentInsets = .zero
+        // The weight UIKit draws a bar button item's symbol in.
+        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(weight: .medium)
+        let button = UIButton(configuration: configuration)
+        button.accessibilityLabel = label
+        button.widthAnchor.constraint(equalToConstant: pitch).isActive = true
+        // As tall as a touch target where the bar allows it; iOS 26's glass
+        // gives its contents 36pt, and this gives way to that.
+        let height = button.heightAnchor.constraint(equalToConstant: 44)
+        height.priority = .defaultHigh
+        height.isActive = true
+        return button
+    }
+
+    /// Agent's mark: a four-point star with a smaller one at its shoulder. The
+    /// same drawing as the web app's `AgentIcon`, from the same path, so the
+    /// button is the one the desktop header shows and not the single sparkle
+    /// a great many products use.
+    static let agentMark: UIImage = {
+        // One star about the middle of a 24-unit box; each is this, moved and sized.
+        let star = UIBezierPath()
+        star.move(to: CGPoint(x: 12, y: 2))
+        star.addCurve(to: CGPoint(x: 22, y: 12), controlPoint1: CGPoint(x: 12.8, y: 7.5), controlPoint2: CGPoint(x: 16.5, y: 11.2))
+        star.addCurve(to: CGPoint(x: 12, y: 22), controlPoint1: CGPoint(x: 16.5, y: 12.8), controlPoint2: CGPoint(x: 12.8, y: 16.5))
+        star.addCurve(to: CGPoint(x: 2, y: 12), controlPoint1: CGPoint(x: 11.2, y: 16.5), controlPoint2: CGPoint(x: 7.5, y: 12.8))
+        star.addCurve(to: CGPoint(x: 12, y: 2), controlPoint1: CGPoint(x: 7.5, y: 11.2), controlPoint2: CGPoint(x: 11.2, y: 7.5))
+        star.close()
+        return UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { _ in
+            UIColor.black.setFill()
+            for (x, y, scale) in [(1.0, 4.0, 0.72), (13.5, 0.5, 0.36)] {
+                let one = star.copy() as! UIBezierPath
+                one.apply(CGAffineTransform(translationX: x, y: y).scaledBy(x: scale, y: scale))
+                one.fill()
+            }
+        }.withRenderingMode(.alwaysTemplate)
     }()
 }
 
