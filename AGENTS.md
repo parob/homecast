@@ -1619,6 +1619,56 @@ measurements and the customer pages waiting to be published:
    added **empty** (tried 2026-12-09: it pairs with nothing in it, and what is added
    afterwards appears).
 
+### Where a person meets it in the web app
+
+A tile used to exist only as a row under Settings › *home* › Apple Home: it could not be
+seen in Homecast and nothing offered to make one. Now:
+
+- **Tiles are on the home.** `TilesSection` draws a Tiles row above the rooms on the
+  whole-home view. Each tile is the picture itself (`TilePicture`), with an "In Apple
+  Home" badge on the ones shown there. Edit arranges and hides; the order and the hidden
+  ones are in the home's layout (`tileOrder`, `visibility.hiddenTiles`), so a hidden tile
+  can still be in Apple Home.
+- **One drawing.** `paintTile` in `lib/apple-home/tile-render.ts` is what the relay hands
+  to Apple Home *and* what Homecast shows. Never redraw a tile in markup: the point of
+  showing it on the home is that it looks there the way it looks in Apple Home.
+- **A tile is made from a gallery** (`TileDialog`): the kinds, each drawn from this home's
+  own accessories, then one screen with what it shows, its name and the switch. Kinds:
+  `reading`, `readings` (up to four), `list` (up to five), `timer` (a virtual timer's time
+  left), `message` (a virtual text accessory's words). A stored tile of a kind a build does
+  not know is not offered (`readTile`).
+- **The switch is on each thing.** "Show in Apple Home" is in every accessory's ⋯ menu and
+  right-click menu, through `AppleHomeShowContext`. A virtual accessory is shown as itself;
+  a real accessory, which is in Apple Home already, gets a tile of the reading it is mostly
+  for (`mainReading`), and switching it off keeps the tile. **The gate is the context**: a
+  share link, a collection and Community mount no provider, so the switch is absent there
+  by construction.
+- **Adding the home is met at the first switch.** Switching something on in a home that is
+  not in Apple Home yet opens the connect dialog with `thing` set: "Add *home* to Apple
+  Home first", the check already run, and the thing saved either way.
+- **One line, only when something is wrong.** `AppleHomeLine` says "Not showing in Apple
+  Home" once the hub has been away five minutes (`saysNotShowing`, the moment the server
+  sends its notification). There is no toast on a disconnect or a reconnect: a hub drops
+  for a second whenever what is shown changes.
+
+Settings keeps the connection, the list of everything shown, and the history.
+
+Rules found while drawing tiles in Homecast, each of which drew a wrong picture:
+
+- **Values arrive as text on a dashboard** ("true", "20.5") and as values on the relay.
+  `tileContent` reads both; read as text, a light that was on drew as Off.
+- **A reading has two spellings.** A tile made from a chart names it the way history does
+  (`relative_humidity`), the accessory may not (`current_relative_humidity`). Match on
+  `canonicalHistoryType`, never on the raw string.
+- **A state is a word.** A lock reads "Locked", not 1 (`stateWord`).
+- **The relay draws from virtual accessories too.** `HomeKit.listAccessories` does not
+  include them; `apple-home-host.ts` adds `listVirtualAccessories` before drawing.
+- **A relay draws with the web app it loaded** until it restarts, so a tile of a new kind
+  reads "No reading" in Apple Home until then.
+- **A phone at home announces a change.** A connected hub learns that the list changed only
+  from an announcement; with none the bridge drops its connection after eight seconds to
+  make it read again. `listChanged` has a device at home say the new version (`c#`) once.
+
 ### Who hosts the bridge, and where it is reached
 
 The relay Mac hosts it. Who the bridge is (its id, setup code, signing key) is minted and
