@@ -143,6 +143,8 @@ final class LiveStillStreamer: VirtualCameraStreamer {
     /// Who the video goes to through the front door: whoever's first packet
     /// passed this stream's own check. Nil until one has.
     private var viewer: FrontDoorMedia.Address?
+    /// The connection that set the stream up, as the bridge numbers them.
+    private var controller: Int?
     /// Set by the self-test so packets can be made with nowhere to send them.
     fileprivate var discarding = false
     fileprivate var srtp: SRTP?
@@ -183,9 +185,10 @@ final class LiveStillStreamer: VirtualCameraStreamer {
     private var ready: Bool { socket >= 0 || media != nil || discarding }
 
     // The home says where it will listen and which keys to use; we say where we send from.
-    func setUp(_ request: Data) -> Data? {
+    func setUp(_ request: Data, for controller: Int?) -> Data? {
         queue.sync { () -> Data? in
             stopLocked()
+            self.controller = controller
             let tlv = HAPTLV(request)
             guard let id = tlv[1], let address = tlv[3].map(HAPTLV.init), let video = tlv[4].map(HAPTLV.init),
                   let host = address[2].flatMap({ String(data: $0, encoding: .utf8) }),
@@ -270,6 +273,22 @@ final class LiveStillStreamer: VirtualCameraStreamer {
             }
         }
     }
+
+    /// The controller that asked for this stream has gone. It never said
+    /// "end", so without this the stream ran on, encoding and sending to
+    /// nobody, until thirty seconds of silence had passed.
+    func controllerLeft(_ controller: Int) {
+        queue.async {
+            guard self.controller == controller, self.isSetUp else { return }
+            self.log("live: the controller watching went away; stopped after \(self.packets) packets")
+            self.stopLocked()
+        }
+    }
+
+    /// Whether a stream has been set up and not ended. Call on the queue.
+    private var isSetUp: Bool { srtp != nil }
+    /// Whether a stream is set up or playing, for whoever is outside.
+    var isStreaming: Bool { queue.sync { isSetUp } }
 
     // MARK: Sockets
 
@@ -414,6 +433,7 @@ final class LiveStillStreamer: VirtualCameraStreamer {
         media = nil
         viewer = nil
         srtp = nil
+        controller = nil
     }
 
     private var latest: CVPixelBuffer?

@@ -27,6 +27,10 @@ import HomeKit
 /// for as long as nothing serves it, and drops an accessory it is told is no
 /// longer there.
 ///
+/// Told to stop hosting a bridge, this Mac stops and keeps everything it held
+/// for it (`AppleHomeKept`), so that it comes back as it was. Only being told
+/// the bridge is removed (`remove`, or `forget` in `serveAll`) deletes it.
+///
 /// Everything here runs on the main queue. A setup code is a secret for
 /// whoever is adding the home; it is handed to the web app on request and
 /// never written to a log.
@@ -36,30 +40,9 @@ final class AppleHomeManager {
     /// Sends an event to the web app. Set by `HomeKitBridge`.
     var push: ((_ type: String, _ payload: [String: Any]) -> Void)?
 
-    private struct Door: Codable, Equatable {
-        var host: String
-        var controlPort: Int
-        var publicPort: Int
-        var pass: String
-    }
-
-    private struct Thing: Codable, Equatable {
-        var id: String
-        var name: String
-        var kind: String
-        var choices: [String]?
-        var minimum: Double?
-        var maximum: Double?
-        var live: Bool?
-    }
-
-    /// What is needed to host a home's bridge again without being told.
-    private struct Serving: Codable {
-        var homeId: String
-        var name: String
-        var door: Door?
-        var things: [Thing]
-    }
+    private typealias Door = AppleHomeKept.Door
+    private typealias Thing = AppleHomeKept.Thing
+    private typealias Serving = AppleHomeKept.Serving
 
     private final class Hosted {
         var serving: Serving
@@ -133,26 +116,22 @@ final class AppleHomeManager {
 
     /// At launch: host again whatever was being hosted when the app last ran.
     func resume() {
-        let root = AppleHomeManager.root
-        let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
-        for folder in folders {
-            guard let data = try? Data(contentsOf: folder.appendingPathComponent("serving.json")),
-                  let serving = try? JSONDecoder().decode(Serving.self, from: data) else { continue }
-            start(serving, remembered: nil)
-        }
+        for serving in kept.toResume() { start(serving, remembered: nil) }
     }
 
     /// Host exactly these bridges, and none that is not listed. This is what
     /// stops a Mac that is standing by from being the same accessory as the
     /// Mac that is serving.
-    func serveAll(_ bridges: [[String: Any]], ownSerials serials: [String]) -> [String: Any] {
+    ///
+    /// A bridge that is not listed is stopped, and kept. Only one named in
+    /// `forget` (a home whose bridge the server knows to be gone) is deleted:
+    /// a list can leave a bridge out because the server has not yet matched
+    /// the home to it, and a bridge deleted for that comes back holding
+    /// nothing (2026-12-10).
+    func serveAll(_ bridges: [[String: Any]], ownSerials serials: [String], forget: [String] = []) -> [String: Any] {
         let wanted = Set(bridges.compactMap { ($0["homeId"] as? String)?.uppercased() })
-        for key in hosted.keys where !wanted.contains(key) { stop(key, forget: true) }
-        // Also folders left by a bridge that is not running: not ours to keep.
-        let folders = (try? FileManager.default.contentsOfDirectory(at: AppleHomeManager.root, includingPropertiesForKeys: nil)) ?? []
-        for folder in folders where !wanted.contains(folder.lastPathComponent) {
-            try? FileManager.default.removeItem(at: folder)
-        }
+        for key in hosted.keys where !wanted.contains(key) { stop(key, forget: false) }
+        for homeId in forget where !wanted.contains(homeId.uppercased()) { stop(homeId.uppercased(), forget: true) }
         for bridge in bridges { _ = serve(bridge) }
         setOwnSerials(serials)
         return ["hosting": hosted.keys.sorted()]
@@ -177,7 +156,7 @@ final class AppleHomeManager {
         if let wanted = given?.identity.deviceID {
             for (other, entry) in hosted where other != key && entry.bridge.remembered.identity.deviceID == wanted {
                 Log.info("the same bridge was hosted under another name for its home; that one is stopped", category: "apple-home")
-                stop(other, forget: true)
+                stop(other, forget: false)
             }
         }
 
@@ -198,7 +177,11 @@ final class AppleHomeManager {
             }
             stop(key, forget: !sameBridge)
         }
-        start(Serving(homeId: homeId, name: name, door: door, things: savedThings(key)), remembered: given)
+        // What this Mac holds for the bridge follows it to the name it is now
+        // served under, and what is under that name for any other bridge goes:
+        // that one has been replaced.
+        if let wanted = given?.identity.deviceID { kept.bring(deviceID: wanted, to: homeId) }
+        start(Serving(homeId: homeId, name: name, door: door, things: kept.serving(key)?.things ?? []), remembered: given)
         guard hosted[key] != nil else {
             // Said as a failure, so that nobody is shown a code for a bridge that is not there.
             return ["supported": true, "homeId": homeId, "running": false, "error": "The bridge could not be started on this Mac."]
@@ -206,9 +189,67 @@ final class AppleHomeManager {
         return status(of: key)
     }
 
-    func stop(homeId: String) -> [String: Any] {
+    /// The home's bridge has been removed in Homecast: stop it and forget it.
+    /// This is what `appleHome.stop` means, and the only thing the server
+    /// sends it for; a Mac that should merely not be hosting a bridge is told
+    /// so by a list that leaves it out.
+    func remove(homeId: String) -> [String: Any] {
         stop(homeId.uppercased(), forget: true)
         return ["stopped": true]
+    }
+
+    // MARK: Where Apple Home has put things
+
+    /// Which room Apple Home has each of a bridge's things in.
+    ///
+    /// The bridge's accessories are in the home like any others, so this Mac
+    /// can see where the person put them. They are matched by serial number,
+    /// which carries the bridge's own and the number the bridge gave the
+    /// thing. Read only: nothing is ever moved from here.
+    ///
+    /// A thing whose serial the home has not read yet is left out, and asked
+    /// for, so that it is there the next time.
+    func rooms(homeId: String, homes: [HMHome]) -> [String: Any] {
+        guard let entry = hosted[homeId.uppercased()] else { return ["rooms": [[String: Any]]()] }
+        let shown = Set(entry.items.shown)
+        let bridge = entry.bridge
+        var rooms: [[String: Any]] = []
+        for home in homes {
+            let everywhere = home.roomForEntireHome().uniqueIdentifier
+            for accessory in home.accessories where accessory.manufacturer == AppleHomeOwnRule.manufacturer {
+                guard let serial = serial(of: accessory) else { continue }
+                guard let number = AppleHomeOwnRule.number(inSerial: serial, ofBridge: bridge.serial),
+                      let id = bridge.itemID(forAccessoryNumber: number), shown.contains(id) else { continue }
+                var row: [String: Any] = ["id": id, "room": NSNull(), "roomId": NSNull()]
+                if let room = accessory.room {
+                    row["room"] = room.name
+                    row["roomId"] = room.uniqueIdentifier.uuidString
+                    // The room a thing is in before anyone has put it anywhere.
+                    if room.uniqueIdentifier == everywhere { row["default"] = true }
+                }
+                rooms.append(row)
+            }
+        }
+        return ["rooms": rooms]
+    }
+
+    /// An accessory's serial number, once the home has read it. Asked for when
+    /// it has not.
+    private func serial(of accessory: HMAccessory) -> String? {
+        ownLock.lock()
+        let known = knownSerials[accessory.uniqueIdentifier]
+        ownLock.unlock()
+        if let known { return known }
+        let characteristic = accessory.services.first { $0.serviceType == HMServiceTypeAccessoryInformation }?
+            .characteristics.first { $0.characteristicType == HMCharacteristicTypeSerialNumber }
+        if let serial = characteristic?.value as? String, !serial.isEmpty {
+            ownLock.lock()
+            knownSerials[accessory.uniqueIdentifier] = serial
+            ownLock.unlock()
+            return serial
+        }
+        if accessory.isReachable { characteristic?.readValue { _ in } }
+        return nil
     }
 
     /// Forget the home this bridge was added to, so it can be added again.
@@ -279,6 +320,10 @@ final class AppleHomeManager {
             "serial": bridge.serial,
             "announcement": ["name": said.name, "port": Int(said.port), "txt": said.txt],
             "shown": entry.items.shown,
+            // How often the setup code has been tried and been wrong, and
+            // whether that is now too often for it to be accepted at all.
+            "failedAttempts": bridge.failedSetupAttempts,
+            "locked": bridge.setupIsLocked,
         ]
     }
 
@@ -308,9 +353,13 @@ final class AppleHomeManager {
 
     // MARK: Private
 
-    private func start(_ serving: Serving, remembered given: VirtualBridge.Remembered?) {
+    private func start(_ asked: Serving, remembered given: VirtualBridge.Remembered?) {
+        // Hosted from here on, whatever it was marked as while it was not.
+        var hosting = asked
+        hosting.stopped = nil
+        let serving = hosting
         let key = serving.homeId.uppercased()
-        let store = AppleHomeManager.root.appendingPathComponent(key, isDirectory: true).appendingPathComponent("bridge.json")
+        let store = kept.store(key)
         var door: HAPFrontDoor?
         if let from = serving.door, let control = UInt16(exactly: from.controlPort), let port = UInt16(exactly: from.publicPort) {
             door = HAPFrontDoor(host: from.host, controlPort: control, publicPort: port, pass: from.pass)
@@ -358,24 +407,15 @@ final class AppleHomeManager {
             Log.info("stopped hosting a bridge", category: "apple-home")
         }
         if forget {
-            // Who the bridge is, is a secret. A Mac that is not the bridge keeps no copy.
-            try? FileManager.default.removeItem(at: AppleHomeManager.root.appendingPathComponent(key, isDirectory: true))
+            // The bridge is gone for good. Who it was is a secret, and no copy is kept.
+            kept.forget(key)
+        } else {
+            // Not hosted, and not to be hosted again at launch; everything it held stays.
+            kept.markStopped(key)
         }
     }
 
-    private func save(_ serving: Serving) {
-        let url = AppleHomeManager.root.appendingPathComponent(serving.homeId.uppercased(), isDirectory: true)
-            .appendingPathComponent("serving.json")
-        guard let data = try? JSONEncoder().encode(serving) else { return }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: url, options: .atomic)
-    }
-
-    private func savedThings(_ key: String) -> [Thing] {
-        let url = AppleHomeManager.root.appendingPathComponent(key, isDirectory: true).appendingPathComponent("serving.json")
-        guard let data = try? Data(contentsOf: url), let serving = try? JSONDecoder().decode(Serving.self, from: data) else { return [] }
-        return serving.things
-    }
+    private func save(_ serving: Serving) { kept.save(serving) }
 
     private static func thing(_ thing: Thing) -> AppleHomeThing? {
         guard let kind = AppleHomeThing.Kind(rawValue: thing.kind) else { return nil }
@@ -394,11 +434,11 @@ final class AppleHomeManager {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
-    private static var root: URL {
+    private let kept: AppleHomeKept = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        return base.appendingPathComponent("AppleHome", isDirectory: true)
-    }
+        return AppleHomeKept(root: base.appendingPathComponent("AppleHome", isDirectory: true))
+    }()
 }
 
 // MARK: - A home's accessories, without Homecast's own

@@ -1676,6 +1676,32 @@ cannot fill in. Apple warns that the accessory is uncertified.
   not something Apple says, so that part asks and never refuses.
 - **One bridge is hosted once.** A home has more than one id; the same bridge under two
   is two accessories claiming to be one.
+- **Stopped is not forgotten.** `appleHome.serveAll` replaces what a Mac hosts, and a
+  bridge it leaves out is stopped with everything kept (`AppleHomeKept`: who it is, the
+  things it had, the number each was given), marked so it is not hosted again at launch.
+  Only being told it is gone deletes it: `appleHome.stop` (sent when the home is removed
+  from Apple Home in Homecast) or a home id in `serveAll`'s `forget`. On 2026-12-10 a
+  list made before the server had matched a restarted relay's homes left County Hall's
+  bridge out; the Mac deleted its folder, and it came back 47 minutes later holding
+  nothing. A home that reads an empty bridge drops its accessories and forgets their
+  rooms. What is kept also follows the bridge when its home is named by another id
+  (`AppleHomeKept.bring`), since the relay's own ids change when it restarts.
+- **The setup code may be tried wrong 100 times, ever.** One controller tries at a time
+  (another is answered "busy"); each wrong proof is counted in the identity, so the
+  count survives a restart and travels to the server with what the bridge remembers;
+  at 100 every attempt is refused (`MaxTries`) until the home is removed and added
+  again, which makes a new bridge and a new code. A bridge behind the front door is on
+  a public address while it waits to be added. `failedAttempts` and `locked` are in
+  every report.
+- **A stream ends with the controller that asked for it.** A controller that goes away
+  never says "end". The bridge names the connection that set a stream up and says when
+  that connection closes (`controllerLeft`); the thirty-second silence timer is only
+  for a controller whose connection is still open.
+- **Apple Home decides which room a shown thing is in.** `appleHome.rooms {homeId}`
+  answers `{rooms: [{id, room, roomId, default?}]}` for the things a hosted bridge
+  holds, read from the home on the relay Mac by serial number
+  (`<bridge serial>-<accessory number>`). Read only: nothing is moved from Homecast. A
+  thing whose serial the home has not read yet is left out until it has.
 
 ### Files
 
@@ -1685,12 +1711,13 @@ cannot fill in. Apple warns that the accessory is uncertified.
 | `Sources/VirtualCamera/VirtualCamera.swift` | `VirtualBridge`: one pairing, any number of items, what it remembers |
 | `Sources/VirtualCamera/AppleHomeItems.swift` | Tiles, switches, sensors, modes, numbers; which accessories are Homecast's own |
 | `Sources/VirtualCamera/LiveStill.swift` | Live video of a still picture, direct or through the front door |
+| `Sources/VirtualCamera/AppleHomeKept.swift` | What a Mac keeps on disk for each bridge, hosted or stopped; forgetting one |
 | `Sources/Server/AppleHomeManager.swift` | One bridge per home: told what to host, reports how it stands |
 | `Sources/Server/AppleHomeAnnouncer.swift` | The announcement made on a bridge's behalf; Apple's sheet |
 | `scripts/virtual-camera/main.swift` | Command-line harness built from the same files (`HOMECAST_FRONT_DOOR` hosts through a front door) |
 
-Bridge methods: `appleHome.serveAll|serve|stop|setThings|setValue|setPicture|setOwnSerials|status`
-(a relay hosting), `appleHome.announce|stopAnnouncing|addAccessory|readiness` (a device in
+Bridge methods: `appleHome.serveAll|serve|stop|setThings|setValue|setPicture|setOwnSerials|status|rooms`
+(a relay hosting; `stop` means the bridge was removed and is forgotten), `appleHome.announce|stopAnnouncing|addAccessory|readiness` (a device in
 the house). Events: `appleHome.changed`, `appleHome.write`.
 
 Not yet tried on real devices: hosting from inside the app (every measurement used the

@@ -46,13 +46,18 @@ struct BridgedItem {
     let services: [HAPService]
     /// Where its picture comes from, if it is a camera.
     let source: VirtualCameraSource?
+    /// What plays when it is opened, if anything does. Kept here so the bridge
+    /// can tell it when the controller watching has gone.
+    let streamer: VirtualCameraStreamer?
 
-    init(id: String, name: String, model: String, services: [HAPService], source: VirtualCameraSource? = nil) {
+    init(id: String, name: String, model: String, services: [HAPService], source: VirtualCameraSource? = nil,
+         streamer: VirtualCameraStreamer? = nil) {
         self.id = id
         self.name = name
         self.model = model
         self.services = services
         self.source = source
+        self.streamer = streamer
     }
 
     /// A camera whose picture is whatever `source` draws. With no `streamer`
@@ -60,7 +65,7 @@ struct BridgedItem {
     static func camera(id: String, name: String, source: VirtualCameraSource,
                        extraServices: [HAPService] = [], streamer: VirtualCameraStreamer? = nil) -> BridgedItem {
         BridgedItem(id: id, name: name, model: "Virtual Camera",
-                    services: cameraServices(streamer: streamer) + extraServices, source: source)
+                    services: cameraServices(streamer: streamer) + extraServices, source: source, streamer: streamer)
     }
 
     /// Home only treats an accessory as a camera — and only then asks it for
@@ -81,7 +86,7 @@ struct BridgedItem {
             let setupEndpoints = HAPCharacteristic(type: "118", format: "tlv8", permissions: ["pr", "pw"], value: "AgEC")
             setupEndpoints.onWrite = { [weak setupEndpoints] written in
                 if let streamer, let encoded = written as? String, let request = Data(base64Encoded: encoded),
-                   let answer = streamer.setUp(request) {
+                   let answer = streamer.setUp(request, for: setupEndpoints?.writtenBy) {
                     setupEndpoints?.value = answer.base64EncodedString()
                 } else {
                     setupEndpoints?.value = declineStream(written)
@@ -138,10 +143,16 @@ struct BridgedItem {
 /// every camera declines; the seam exists so the command-line harness can try
 /// one without the camera's declaration changing.
 protocol VirtualCameraStreamer: AnyObject {
-    /// The home's "set up a stream" request (TLV8). Return the reply, or nil to decline.
-    func setUp(_ request: Data) -> Data?
+    /// The home's "set up a stream" request (TLV8). Return the reply, or nil
+    /// to decline. `controller` is the connection that asked, as the bridge
+    /// numbers them; it is named again in `controllerLeft` when it ends.
+    func setUp(_ request: Data, for controller: Int?) -> Data?
     /// The home chose a stream configuration, or ended one (TLV8).
     func select(_ request: Data)
+    /// A controller's connection ended. A controller that goes away mid-stream
+    /// never says "end": whatever it was watching stops here, not when half a
+    /// minute of silence has passed.
+    func controllerLeft(_ controller: Int)
 }
 
 /// The accessory a person adds to their home once, and everything Homecast
@@ -215,6 +226,7 @@ final class VirtualBridge: HAPAccessoryServerDelegate {
         server.onIdentityChange = { [weak self] _ in self?.rememberedChanged() }
         server.onSessionsChange = { [weak self] in self?.onActivityChange?() }
         server.onAnnouncementChange = { [weak self] in self?.onAnnouncementChange?() }
+        server.onControllerLeft = { [weak self] controller in self?.controllerLeft(controller) }
         server.setAccessories(accessories(for: []))
     }
 
@@ -253,6 +265,21 @@ final class VirtualBridge: HAPAccessoryServerDelegate {
         lock.unlock()
         server.setAccessories(list)
         if changed { rememberedChanged() }
+    }
+
+    /// A controller's connection ended: whatever it was watching stops.
+    func controllerLeft(_ controller: Int) {
+        lock.lock()
+        let streamers = items.compactMap(\.streamer)
+        lock.unlock()
+        for streamer in streamers { streamer.controllerLeft(controller) }
+    }
+
+    /// The thing an accessory number belongs to, if this bridge gave it out.
+    func itemID(forAccessoryNumber number: Int) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return numbers.ids.first { $0.value == number }?.key
     }
 
     /// The accessory number the home knows an item by, once it has been listed.
@@ -314,6 +341,11 @@ final class VirtualBridge: HAPAccessoryServerDelegate {
     var sessionCount: Int { server.sessionCount }
     /// How many of those have stayed: see `HAPAccessoryServer.steadyAfter`.
     var steadySessionCount: Int { server.steadySessionCount }
+    /// How many times the setup code has been tried and been wrong.
+    var failedSetupAttempts: Int { server.failedSetupAttempts }
+    /// Whether it has been tried wrong so often that it is no longer accepted.
+    /// Only a new bridge, with a new code, can be added after that.
+    var setupIsLocked: Bool { server.setupIsLocked }
     /// What to announce for Apple Home to find the bridge.
     var announcement: HAPAnnouncement { server.announcement }
     var frontDoor: HAPFrontDoor? { server.frontDoor }

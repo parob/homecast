@@ -169,8 +169,9 @@ final class VirtualCameraTests: XCTestCase {
         // camera's declaration is identical and only the answer differs.
         final class Yes: VirtualCameraStreamer {
             var chosen: Data?
-            func setUp(_ request: Data) -> Data? { Data([9, 9]) }
+            func setUp(_ request: Data, for controller: Int?) -> Data? { Data([9, 9]) }
             func select(_ request: Data) { chosen = request }
+            func controllerLeft(_ controller: Int) {}
         }
         var request = HAPTLV()
         request.append(1, Data(repeating: 7, count: 16))
@@ -584,5 +585,399 @@ final class AppleHomeOwnRuleTests: XCTestCase {
     func testABridgeHomecastDoesNotKnowOfIsStillRecognisedWhileNoSerialsAreKnown() {
         // No list yet (the relay has just started): fall back on what it says it is.
         XCTAssertTrue(AppleHomeOwnRule.isOwn(manufacturer: "Homecast", model: "Virtual Switch", serial: "AABBCCDDEEFF-2", serials: []))
+    }
+}
+
+// MARK: - Trying the setup code
+
+final class HAPSetupTurnTests: XCTestCase {
+    func testOneControllerAtATimeAndTheTurnIsGivenUpWhenItIsDone() {
+        var turn = HAPSetupTurn<String>()
+        let start = Date()
+        XCTAssertTrue(turn.begin("first", now: start, patience: 300, alive: { _ in true }))
+        XCTAssertFalse(turn.begin("second", now: start.addingTimeInterval(10), patience: 300, alive: { _ in true }))
+        XCTAssertTrue(turn.begin("first", now: start.addingTimeInterval(11), patience: 300, alive: { _ in true }),
+                      "the controller whose turn it is may begin again")
+        turn.release("second")
+        XCTAssertTrue(turn.belongs(to: "first"), "only its holder gives a turn up")
+        turn.release("first")
+        XCTAssertTrue(turn.begin("second", now: start.addingTimeInterval(12), patience: 300, alive: { _ in true }))
+    }
+
+    func testATurnIsTakenFromAControllerThatHasGoneOrGoneQuiet() {
+        var turn = HAPSetupTurn<String>()
+        let start = Date()
+        XCTAssertTrue(turn.begin("first", now: start, patience: 300, alive: { _ in true }))
+        XCTAssertTrue(turn.begin("second", now: start.addingTimeInterval(1), patience: 300, alive: { $0 != "first" }),
+                      "a holder that is no longer there holds nothing")
+        // A step taken starts its patience again.
+        turn.touch("second", now: start.addingTimeInterval(200))
+        XCTAssertFalse(turn.begin("third", now: start.addingTimeInterval(400), patience: 300, alive: { _ in true }))
+        XCTAssertTrue(turn.begin("third", now: start.addingTimeInterval(501), patience: 300, alive: { _ in true }))
+        XCTAssertFalse(turn.belongs(to: "second"))
+    }
+}
+
+/// A controller, as far as asking and reading one answer: enough to try a
+/// setup code against a bridge that is really listening.
+private final class PretendController {
+    private let connection: NWConnection
+    private let queue = DispatchQueue(label: "pretend-controller")
+
+    init(port: UInt16) {
+        connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+        let ready = DispatchSemaphore(value: 0)
+        connection.stateUpdateHandler = { if case .ready = $0 { ready.signal() } }
+        connection.start(queue: queue)
+        _ = ready.wait(timeout: .now() + 5)
+    }
+
+    func close() { connection.cancel() }
+
+    /// One pair-setup step; the answer's TLV.
+    func pairSetup(_ build: (inout HAPTLV) -> Void) -> HAPTLV? {
+        var tlv = HAPTLV()
+        build(&tlv)
+        let body = tlv.encoded
+        let head = "POST /pair-setup HTTP/1.1\r\nHost: bridge\r\nContent-Type: application/pairing+tlv8\r\nContent-Length: \(body.count)\r\n\r\n"
+        connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in })
+        let done = DispatchSemaphore(value: 0)
+        var answer: Data?
+        func read(_ soFar: Data) {
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { data, _, complete, error in
+                let all = soFar + (data ?? Data())
+                if let end = all.range(of: Data("\r\n\r\n".utf8)) {
+                    let headers = String(decoding: all[all.startIndex ..< end.lowerBound], as: UTF8.self).lowercased()
+                    let length = headers.components(separatedBy: "\r\n").compactMap { line -> Int? in
+                        line.hasPrefix("content-length:") ? Int(line.dropFirst(15).trimmingCharacters(in: .whitespaces)) : nil
+                    }.first ?? 0
+                    if all.endIndex - end.upperBound >= length {
+                        answer = Data(all[end.upperBound ..< end.upperBound + length])
+                        done.signal()
+                        return
+                    }
+                }
+                if complete || error != nil {
+                    done.signal()
+                    return
+                }
+                read(all)
+            }
+        }
+        read(Data())
+        _ = done.wait(timeout: .now() + 20)
+        return answer.map { HAPTLV($0) }
+    }
+
+    func begin() -> HAPTLV? {
+        pairSetup { $0.append(HAPTLV.Kind.state, byte: 1); $0.append(HAPTLV.Kind.method, byte: 0) }
+    }
+
+    /// The second step with a proof no code could have produced: a wrong guess.
+    func guessWrong() -> HAPTLV? {
+        pairSetup {
+            $0.append(HAPTLV.Kind.state, byte: 3)
+            $0.append(HAPTLV.Kind.publicKey, Data([0x02]))
+            $0.append(HAPTLV.Kind.proof, Data(repeating: 0, count: 64))
+        }
+    }
+}
+
+final class SetupAttemptTests: XCTestCase {
+    private var directory: URL!
+    private var limit = 0
+
+    override func setUp() {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("setup-attempts-\(UUID().uuidString)")
+        limit = HAPAccessoryServer.setupAttemptLimit
+    }
+
+    override func tearDown() {
+        HAPAccessoryServer.setupAttemptLimit = limit
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func listening(_ bridge: VirtualBridge) throws -> UInt16 {
+        try bridge.start()
+        for _ in 0 ..< 100 {
+            if let port = bridge.port, port != 0 { return port }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        throw XCTSkip("the bridge did not get a port to listen on")
+    }
+
+    func testASecondControllerIsToldBusyUntilTheFirstHasFinished() throws {
+        let bridge = VirtualBridge(name: "Test", storageURL: directory.appendingPathComponent("bridge.json"))
+        let port = try listening(bridge)
+        defer { bridge.stop() }
+
+        let first = PretendController(port: port), second = PretendController(port: port)
+        let began = try XCTUnwrap(first.begin())
+        XCTAssertEqual(began.byte(HAPTLV.Kind.state), 2)
+        XCTAssertNil(began.byte(HAPTLV.Kind.error))
+        XCTAssertNotNil(began[HAPTLV.Kind.salt])
+
+        let refused = try XCTUnwrap(second.begin())
+        XCTAssertEqual(refused.byte(HAPTLV.Kind.error), HAPTLV.ErrorCode.busy)
+        XCTAssertNil(refused[HAPTLV.Kind.salt], "nothing to work on is handed to a controller that is told to wait")
+
+        // The first goes away without finishing: its turn goes with it.
+        first.close()
+        var answer: HAPTLV?
+        for _ in 0 ..< 40 {
+            answer = second.begin()
+            if answer?.byte(HAPTLV.Kind.error) == nil { break }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        XCTAssertNil(answer?.byte(HAPTLV.Kind.error))
+        XCTAssertNotNil(answer?[HAPTLV.Kind.salt])
+        second.close()
+        XCTAssertEqual(bridge.failedSetupAttempts, 0, "beginning and leaving is not a wrong guess")
+    }
+
+    func testWrongCodesAreCountedKeptAcrossARestartAndFinallyRefused() throws {
+        HAPAccessoryServer.setupAttemptLimit = 3
+        let store = directory.appendingPathComponent("bridge.json")
+        var bridge = VirtualBridge(name: "Test", storageURL: store)
+        var port = try listening(bridge)
+        var reported: [Int] = []
+        bridge.onRememberedChange = { reported.append($0.identity.failedSetupAttempts ?? 0) }
+
+        func wrongGuess(on port: UInt16) throws -> HAPTLV {
+            let controller = PretendController(port: port)
+            defer { controller.close() }
+            XCTAssertNil(try XCTUnwrap(controller.begin()).byte(HAPTLV.Kind.error))
+            return try XCTUnwrap(controller.guessWrong())
+        }
+
+        for _ in 0 ..< 2 {
+            let answer = try wrongGuess(on: port)
+            XCTAssertEqual(answer.byte(HAPTLV.Kind.state), 4)
+            XCTAssertEqual(answer.byte(HAPTLV.Kind.error), HAPTLV.ErrorCode.authentication)
+        }
+        XCTAssertEqual(bridge.failedSetupAttempts, 2)
+        XCTAssertFalse(bridge.setupIsLocked)
+        // Told, so that it can be kept somewhere that outlives this Mac.
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertEqual(reported.last, 2)
+
+        // Restarting the app is not a way round the count.
+        bridge.stop()
+        bridge = VirtualBridge(name: "Test", storageURL: store)
+        XCTAssertEqual(bridge.failedSetupAttempts, 2)
+        port = try listening(bridge)
+        defer { bridge.stop() }
+
+        XCTAssertEqual(try wrongGuess(on: port).byte(HAPTLV.Kind.error), HAPTLV.ErrorCode.authentication)
+        XCTAssertEqual(bridge.failedSetupAttempts, 3)
+        XCTAssertTrue(bridge.setupIsLocked)
+
+        // From here on nobody is given anything to try the code against.
+        let late = PretendController(port: port)
+        defer { late.close() }
+        let refused = try XCTUnwrap(late.begin())
+        XCTAssertEqual(refused.byte(HAPTLV.Kind.state), 2)
+        XCTAssertEqual(refused.byte(HAPTLV.Kind.error), HAPTLV.ErrorCode.maxTries)
+        XCTAssertNil(refused[HAPTLV.Kind.salt])
+        XCTAssertEqual(bridge.failedSetupAttempts, 3, "a refusal is not another guess")
+
+        // Nor after a restart. Only a new bridge, with a new code, starts from nought.
+        let again = VirtualBridge(name: "Test", storageURL: store)
+        XCTAssertTrue(again.setupIsLocked)
+        let fresh = VirtualBridge(name: "Test", storageURL: directory.appendingPathComponent("other").appendingPathComponent("bridge.json"))
+        XCTAssertEqual(fresh.failedSetupAttempts, 0)
+        XCTAssertFalse(fresh.setupIsLocked)
+    }
+
+    func testTheCountTravelsWithWhatTheBridgeRemembers() throws {
+        // What the server keeps for a bridge is what the bridge remembers, as
+        // JSON. The count is in it, so another Mac that becomes the same
+        // bridge carries on from the same number.
+        let first = VirtualBridge(name: "Test", storageURL: directory.appendingPathComponent("a").appendingPathComponent("bridge.json"))
+        var remembered = first.remembered
+        remembered.identity.failedSetupAttempts = 41
+        let wire = try JSONEncoder().encode(remembered)
+        let decoded = try JSONDecoder().decode(VirtualBridge.Remembered.self, from: wire)
+        let second = VirtualBridge(name: "Test", storageURL: directory.appendingPathComponent("b").appendingPathComponent("bridge.json"),
+                                   remembered: decoded)
+        XCTAssertEqual(second.failedSetupAttempts, 41)
+
+        // And an identity saved before wrong codes were counted reads as none.
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: wire) as? [String: Any])
+        var identity = try XCTUnwrap(object["identity"] as? [String: Any])
+        identity.removeValue(forKey: "failedSetupAttempts")
+        object["identity"] = identity
+        let old = try JSONDecoder().decode(VirtualBridge.Remembered.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertNil(old.identity.failedSetupAttempts)
+    }
+}
+
+// MARK: - What a Mac keeps for a bridge
+
+final class AppleHomeKeptTests: XCTestCase {
+    private var kept: AppleHomeKept!
+
+    override func setUp() {
+        kept = AppleHomeKept(root: FileManager.default.temporaryDirectory.appendingPathComponent("apple-home-kept-\(UUID().uuidString)"))
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: kept.root)
+    }
+
+    private let things = [AppleHomeKept.Thing(id: "tile-1", name: "Bedroom", kind: "tile"),
+                          AppleHomeKept.Thing(id: "switch-1", name: "Test", kind: "switch")]
+
+    /// A bridge hosted for a home, as the app leaves it on disk. Returns its device id.
+    @discardableResult
+    private func host(_ homeId: String) -> String {
+        kept.save(AppleHomeKept.Serving(homeId: homeId, name: "Homecast", door: nil, things: things))
+        let bridge = VirtualBridge(name: "Homecast", storageURL: kept.store(AppleHomeKept.key(homeId)))
+        bridge.setItems(things.map { BridgedItem(id: $0.id, name: $0.name, model: "Virtual Switch", services: []) })
+        return bridge.remembered.identity.deviceID
+    }
+
+    func testABridgeThatIsStoppedIsKeptAndIsNotHostedAgainAtLaunch() {
+        // 2026-12-10: a list that left County Hall's bridge out deleted its
+        // folder. It was hosted again from what the server held, with nothing
+        // on it, and a home that reads an empty bridge drops what it had.
+        let device = host("d08cb174-3548-4753-9abe-3d4a13d3326b")
+        let key = "D08CB174-3548-4753-9ABE-3D4A13D3326B"
+        XCTAssertEqual(kept.toResume().map(\.homeId), ["d08cb174-3548-4753-9abe-3d4a13d3326b"])
+
+        kept.markStopped(key)
+        XCTAssertEqual(kept.toResume().count, 0, "told to stop, it is not started again by itself")
+        XCTAssertEqual(kept.serving(key)?.things, things, "what it held is still there")
+        XCTAssertEqual(kept.deviceID(key), device, "and so is who it is")
+
+        // Hosted again, it is the same bridge with the same numbers for the same things.
+        let again = VirtualBridge(name: "Homecast", storageURL: kept.store(key))
+        XCTAssertEqual(again.remembered.identity.deviceID, device)
+        XCTAssertEqual(again.accessoryNumber(for: "tile-1"), 2)
+        XCTAssertEqual(again.accessoryNumber(for: "switch-1"), 3)
+    }
+
+    func testOnlyBeingToldToForgetDeletesIt() {
+        host("HOME-A")
+        kept.markStopped("HOME-A")
+        XCTAssertEqual(kept.keys, ["HOME-A"])
+        kept.forget("HOME-A")
+        XCTAssertEqual(kept.keys, [])
+        XCTAssertNil(kept.serving("HOME-A"))
+        XCTAssertNil(kept.deviceID("HOME-A"))
+    }
+
+    func testWhatIsKeptFollowsTheBridgeWhenItsHomeIsNamedByAnotherId() {
+        // The relay's own id for a home changes when it restarts; the bridge
+        // is the same bridge, and must come back holding what it held.
+        let device = host("3C4399F4-0000-0000-0000-000000000001")
+        kept.markStopped("3C4399F4-0000-0000-0000-000000000001")
+
+        XCTAssertTrue(kept.bring(deviceID: device, to: "c9d7c83c-0000-0000-0000-000000000002"))
+        XCTAssertEqual(kept.keys, ["C9D7C83C-0000-0000-0000-000000000002"], "one bridge, one folder")
+        let moved = kept.serving("C9D7C83C-0000-0000-0000-000000000002")
+        XCTAssertEqual(moved?.things, things)
+        XCTAssertEqual(moved?.homeId, "c9d7c83c-0000-0000-0000-000000000002")
+        XCTAssertEqual(kept.deviceID("C9D7C83C-0000-0000-0000-000000000002"), device)
+        let again = VirtualBridge(name: "Homecast", storageURL: kept.store("C9D7C83C-0000-0000-0000-000000000002"))
+        XCTAssertEqual(again.accessoryNumber(for: "switch-1"), 3)
+
+        // Asked again under the same name, nothing moves.
+        XCTAssertTrue(kept.bring(deviceID: device, to: "C9D7C83C-0000-0000-0000-000000000002"))
+        XCTAssertEqual(kept.serving("C9D7C83C-0000-0000-0000-000000000002")?.things, things)
+    }
+
+    func testAFolderHoldingABridgeThatHasBeenReplacedIsNotCarriedIntoTheNewOne() {
+        // The home was removed while this Mac was away and added again: a new
+        // bridge under the old name. The old one's things are not its things.
+        host("HOME-A")
+        XCTAssertFalse(kept.bring(deviceID: "AA:BB:CC:DD:EE:FF", to: "HOME-A"))
+        XCTAssertNil(kept.serving("HOME-A"))
+        XCTAssertNil(kept.deviceID("HOME-A"))
+    }
+
+    func testAThingIsKnownByTheNumberInItsSerial() {
+        XCTAssertEqual(AppleHomeOwnRule.number(inSerial: "EC15922A292F-7", ofBridge: "EC15922A292F"), 7)
+        XCTAssertEqual(AppleHomeOwnRule.number(inSerial: "ec15922a292f-12", ofBridge: "EC15922A292F"), 12)
+        XCTAssertNil(AppleHomeOwnRule.number(inSerial: "EC15922A292F", ofBridge: "EC15922A292F"), "the bridge itself is not a thing")
+        XCTAssertNil(AppleHomeOwnRule.number(inSerial: "EC15922A292F-1", ofBridge: "EC15922A292F"), "1 is the bridge")
+        XCTAssertNil(AppleHomeOwnRule.number(inSerial: "68BEA8C96F4D-7", ofBridge: "EC15922A292F"), "another bridge's")
+        XCTAssertNil(AppleHomeOwnRule.number(inSerial: "EC15922A292F-7a", ofBridge: "EC15922A292F"))
+        XCTAssertNil(AppleHomeOwnRule.number(inSerial: "-7", ofBridge: ""))
+
+        let bridge = VirtualBridge(name: "Homecast", storageURL: kept.store("HOME-A"))
+        bridge.setItems([BridgedItem(id: "tile-1", name: "Bedroom", model: "Virtual Camera", services: [])])
+        let number = bridge.accessoryNumber(for: "tile-1")
+        XCTAssertEqual(number.flatMap(bridge.itemID(forAccessoryNumber:)), "tile-1")
+        XCTAssertNil(bridge.itemID(forAccessoryNumber: 99))
+    }
+}
+
+// MARK: - A stream ends with whoever was watching
+
+final class LiveStreamEndsTests: XCTestCase {
+    private func request() -> Data {
+        var address = HAPTLV()
+        address.append(1, byte: 0)
+        address.append(2, Data("127.0.0.1".utf8))
+        address.append(3, Data([0x40, 0x9C]))
+        address.append(4, Data([0x41, 0x9C]))
+        var video = HAPTLV()
+        video.append(1, byte: 0)
+        video.append(2, Data(repeating: 1, count: 16))
+        video.append(3, Data(repeating: 2, count: 14))
+        var request = HAPTLV()
+        request.append(1, Data(repeating: 7, count: 16))
+        request.append(3, address.encoded)
+        request.append(4, video.encoded)
+        return request.encoded
+    }
+
+    func testAStreamStopsWhenTheControllerThatAskedForItGoesAway() throws {
+        // A controller that leaves mid-stream never says "end". The stream
+        // used to run on for thirty seconds, encoding video for nobody.
+        let streamer = LiveStillStreamer(source: ClockCameraSource(), log: { _ in })
+        XCTAssertNotNil(streamer.setUp(request(), for: 7))
+        XCTAssertTrue(streamer.isStreaming)
+
+        streamer.controllerLeft(8)
+        XCTAssertTrue(streamer.isStreaming, "somebody else leaving ends nothing")
+
+        streamer.controllerLeft(7)
+        XCTAssertFalse(streamer.isStreaming)
+
+        // A stream set up again by another controller is not ended by the first one's leaving.
+        XCTAssertNotNil(streamer.setUp(request(), for: 9))
+        streamer.controllerLeft(7)
+        XCTAssertTrue(streamer.isStreaming)
+        streamer.controllerLeft(9)
+        XCTAssertFalse(streamer.isStreaming)
+    }
+
+    func testTheBridgeTellsEveryTilesStreamAndTheCameraSaysWhoAsked() throws {
+        final class Watching: VirtualCameraStreamer {
+            var asked: [Int?] = []
+            var left: [Int] = []
+            func setUp(_ request: Data, for controller: Int?) -> Data? { asked.append(controller); return Data([1]) }
+            func select(_ request: Data) {}
+            func controllerLeft(_ controller: Int) { left.append(controller) }
+        }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("stream-ends-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let bridge = VirtualBridge(name: "Test", storageURL: directory.appendingPathComponent("bridge.json"))
+        let one = Watching(), two = Watching()
+        bridge.setItems([.camera(id: "a", name: "A", source: ClockCameraSource(), streamer: one),
+                         .camera(id: "b", name: "B", source: ClockCameraSource(), streamer: two),
+                         BridgedItem(id: "c", name: "C", model: "Virtual Switch", services: [])])
+        bridge.controllerLeft(4)
+        XCTAssertEqual(one.left, [4])
+        XCTAssertEqual(two.left, [4])
+
+        // With nobody known to have written, the camera still answers.
+        let camera = BridgedItem.camera(id: "d", name: "D", source: ClockCameraSource(), streamer: one)
+        let setUp = try XCTUnwrap(camera.services[0].characteristics.first { $0.type == "118" })
+        setUp.onWrite?(Data([1, 1, 7]).base64EncodedString())
+        XCTAssertEqual(one.asked.count, 1)
+        XCTAssertNil(one.asked[0])
     }
 }
