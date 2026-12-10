@@ -322,6 +322,7 @@ for silent handshakes, reconnects, explicit closes and late callbacks.
 | `app-web/src/lib/settings-nav.ts` | Pure catalog of Settings pages, their groups and gates, where old links land, and the search entries (unit-tested) |
 | `app-web/src/components/settings/kit.tsx` | What every Settings page is built from (page header, group, row, switch row, fact, segmented control) and the layout context pages navigate through |
 | `app-web/src/lib/settings-tones.ts` | The colours of Settings' icon tiles on a phone; a page's colour is written once, here and in the two catalogs |
+| `app-web/src/lib/connected-apps.ts` | What an app or a token may reach, in words, from its per-home roles; short dates and displayed addresses (pure, unit-tested) |
 | `app-web/src/components/settings/HomesSection.tsx` | Settings → Homes: the setup card, a row per home (status, how it connects, who has it), homes shared with you. **Add a home** opens `AddHomeChooser` — the three ways in; only the cloud relay's has a setup |
 | `app-web/src/lib/homes-list.ts` | Pure join of homes and cloud-relay enrolments, and the three setup steps (unit-tested) |
 | `app-web/src/components/settings/HomeDetailView.tsx` | One home's settings: the live-home poll, and a router over the home's **pages** (Overview, Sharing, one per feature). With no page asked for (a phone) it draws the home's menu |
@@ -949,6 +950,20 @@ gives `{ phone, navigate(tab, { anchor?, homeId? }) }`. On a phone the dialog's
 own bar already carries the page's name and the way back, so the header drops
 its title there. Do not thread navigation callbacks through page props.
 
+**Add a home is a pop-up, not a page.** `navigate('homes', { add: true })`
+opens the ways to add one over whatever is showing — from the menu, the phone's
+index and search alike. The shell mounts `HomesSection` with `dialogsOnly` on
+the first press; it does not change the selection.
+
+**A connected app's row says what it reaches, not its scopes.** The six OAuth
+scopes are granted to every app alike and are only advertised by the server;
+what differs, and what the owner can change, is the per-home role (`view` /
+`control`). `lib/connected-apps.ts` turns those into the row's two words
+("Full access", "2 of 3 homes") and is shared with access tokens. An app opens
+as a page of its own — an `item` on the `integrations` page, as a share link is
+on a home — where each home is one choice of Off / View / Control that saves
+as it is made.
+
 **A page's own items open as pages, never in a second sidebar.** A share link
 opens from a home's Sharing page (or from Account, for a collection's) as a
 page of its own. The shell holds which one is open (`item`, set through
@@ -981,8 +996,10 @@ layout is not.
 - A row's dividing line starts at its words. The line is the card's
   (`divide-y`); the row covers it as far as the words (`INSET_RULE` in the
   kit), so it needs no knowledge of how wide the icon is.
-- Whoever is signed in heads the index and opens Account, so Account is not
-  also a row there (`settingsPhoneIndex`); with nobody to name, it is a row.
+- Whoever is signed in heads the index and opens Account. The card names the
+  plan and **Plan is a row on the phone's Account page**, so neither Account nor
+  Plan is a row of the index (`settingsPhoneIndex`), and Plan steps back to
+  Account. With nobody to name, both are rows. A desktop keeps Plan in the menu.
   Read the name through `useAccountName`, not the auth context: the context is
   not refreshed by a save.
 - A home's menu is headed by the home itself, so the dialog's bar leaves the
