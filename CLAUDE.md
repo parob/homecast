@@ -575,11 +575,14 @@ the plain menu).
 
 The left menu has **no "Collections" heading until the account has a
 collection**; the first is made from Create (`CollectionList`'s `showWhenEmpty`
-keeps the heading up for the tour's step). **Settings → Appearance** has three
-controls — Text size, Compact tiles, Automatic backgrounds. The six display settings
-that went (tab bar style, group by room, counts, home status, info-only accessories,
-full width) are pinned to their defaults in `getDeviceSettings`, the one place stored
-display settings are read, so an old stored value is simply ignored.
+keeps the heading up for the tour's step). **Settings → Appearance** is two groups: how text and tiles are sized
+(Text size, Compact tiles, Tab bar on a phone, Full width in a browser window),
+then **Home screen** (Group by room, Show counts, Home status, Hide info-only
+accessories, Room pictures). For a week (web#351) six of those were not
+offered and `getDeviceSettings` overrode them with their defaults; it reads
+what was stored again. The layout picker and icon style were retired before
+that and are still not offered — their props survive, their other looks have
+not been kept up.
 
 A relay that is connected but has no homes gets its own page ("Your relay has
 no homes yet", with Check again and Set up a different way). Do not gate an
@@ -959,10 +962,21 @@ the first press; it does not change the selection.
 scopes are granted to every app alike and are only advertised by the server;
 what differs, and what the owner can change, is the per-home role (`view` /
 `control`). `lib/connected-apps.ts` turns those into the row's two words
-("Full access", "2 of 3 homes") and is shared with access tokens. An app opens
-as a page of its own — an `item` on the `integrations` page, as a share link is
-on a home — where each home is one choice of Off / View / Control that saves
-as it is made.
+("Full access", "2 of 3 homes", "No homes") and is shared with access tokens.
+An app opens as a page of its own — an `item` on the `integrations` page, as a
+share link is on a home — where each home is one choice of Off / View /
+Control, staged and saved together.
+
+**For an app or a token, no list of homes and an empty one both mean no
+homes.** Its sign-in carries `home_permissions or {}`, and only `None` — a
+person's own session — is unrestricted. Three places once read "empty" as
+"everything" and no longer do: the MQTT scope (`mqtt/auth.py`: a scope with no
+homes is `SCOPED_TO_NOTHING`, never the empty string, which the broker reads as
+unscoped; unresolvable homes and a failed lookup are the empty scope too), an
+API token whose stored list cannot be read (`auth.py`), and a Community relay's
+`GET /rest/state` (`homesAllowedBy`). The keys of a stored list are whichever of
+a home's ids it was saved under, so resolve them through `oauth/reach.py`
+(`homes_reached`), never against the `homes` table alone.
 
 **A page's own items open as pages, never in a second sidebar.** A share link
 opens from a home's Sharing page (or from Account, for a collection's) as a
@@ -977,12 +991,16 @@ pages → (a share link) — and the index rows carry a summary of what is behin
 them. Both are seeded when the dialog opens, because `useIsMobile()` starts
 undefined; guard the seed on it and a deep link lands on the index.
 
-**On a phone Settings is drawn the way iOS draws its own**: a grey page, white
-cards with no outline, and a colour tile at the head of each row. The desktop
-layout is not.
+**Settings is drawn the way iOS draws its own**: a grey page, white cards with
+no outline, and a colour tile for each page — at the head of each row on a
+phone, and in the side menu on a desktop (`SettingsIconTile size="rail"`). The
+surface is shared: `SettingsCard`, a group's heading and the row rule do not
+branch on `phone`. Only structure does — a desktop has its menu, page headers
+and breadcrumbs and keeps the page to a column; a phone has its index, heroes
+and back bar.
 
-- The colours are **token overrides scoped to the sheet** — `.settings-grouped`
-  in `index.css`, a class on the phone's `DialogContent`. Pages inside follow
+- The colours are **token overrides scoped to the dialog** — `.settings-grouped`
+  in `index.css`, a class on Settings' `DialogContent` in both layouts. Pages inside follow
   without knowing; a menu or dialog opened from Settings is portaled outside
   the sheet and keeps the app's own. The sheet's background must stay a plain
   `background-color`: iOS Safari colours its bars from it and
@@ -997,15 +1015,21 @@ layout is not.
   (`divide-y`); the row covers it as far as the words (`INSET_RULE` in the
   kit), so it needs no knowledge of how wide the icon is.
 - Whoever is signed in heads the index and opens Account. The card names the
-  plan and **Plan is a row on the phone's Account page**, so neither Account nor
-  Plan is a row of the index (`settingsPhoneIndex`), and Plan steps back to
-  Account. With nobody to name, both are rows. A desktop keeps Plan in the menu.
+  plan and **the plan itself is on the phone's Account page** — the cloud
+  package's `PlanSummary` (name, price where one is being paid, What's
+  included, Manage Subscription or the upgrade) — so neither Account nor Plan
+  is a row of the index (`settingsPhoneIndex`). The Plan page behind "What's
+  included" is told so (`summaryOnAccount`) and is then only what the plan
+  includes; it steps back to Account. A cloud package from before the summary
+  gets a plain row instead. With nobody to name, both are rows of the index. A
+  desktop keeps Plan in the menu, with the plan's name beside it.
   Read the name through `useAccountName`, not the auth context: the context is
   not refreshed by a save.
 - A home's menu is headed by the home itself, so the dialog's bar leaves the
   name to that card.
-- The cloud package's pages (Plan, Agent, the relay page) draw their own boxes
-  and are not restyled by any of this.
+- The cloud package's pages (Plan, Agent, the relay page) are built from the
+  same kit and take the look with it. A card given a tint of its own to stand
+  apart from a white page is now grey on grey: leave cards white.
 
 **Old page ids still resolve.** `advanced` and `app` land on Help & About,
 `local-mode` on its Local Mode group, `api-access` and `webhooks` on Connected
