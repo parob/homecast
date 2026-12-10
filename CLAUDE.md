@@ -1972,20 +1972,42 @@ The web app (`app-web/`) runs in **two different ways** depending on mode:
 ### Cloud deployment pipeline
 
 **A merge to `app-web` main goes to production.** There is no promotion step and no
-human in the loop — staging is a gate the build passes through, not a place it stops:
+human in the loop, and by default production does not wait for staging:
 
 ```
 app-web push to main
-  → tests (typecheck, vitest --coverage, build) — the dispatch below is gated on these
-  → "Deploy Web App to Staging" on homecast-cloud
-  → staging.homecast.cloud updated, and verified to be serving the new bundle
-  → "Deploy Web App to Production" (workflow_run, automatic)
-  → homecast.cloud updated
+  → tests (typecheck, vitest --coverage, build, browser) — skipped when this exact
+    content already passed on its pull request; the dispatch below is gated on one or the other
+  → "Deploy Web App to Staging" on homecast-cloud: one build, deployed to
+    homecast.cloud and staging.homecast.cloud in the same job, each checked to be serving it
+  → "Deploy Web App to Production" runs as the record only: already there, nothing to do
 ```
 
-A hand-run staging deploy stays on staging: the production step requires the staging run
-to have been an automatic one. To ship or roll back by hand:
-`gh workflow run "Deploy Web App to Production" --repo parob/homecast-cloud -f confirm=deploy`.
+**Tests are not run twice.** GitHub tests a pull request as it would look merged into
+main, and the web CI records every tree that passes (`attest`, an artifact named
+`tested-tree-<hash>`). When main has not moved between that run and the merge, the merged
+commit has the same tree: main's run skips its tests (`attested`) and the deploy starts
+at once — a few minutes from merge to production instead of about twenty. **When main
+moved first the tree differs and the tests run on main as before**, so merge soon after
+the pull request goes green, and rebase a stale one first if speed matters. The deploy
+does not take the web workflow's word for it: `tested-web-source.py` in homecast-cloud
+finds the record and checks the run behind it, and only a run from a branch of this
+repo counts (a fork's pull request runs its own copy of the workflow).
+
+**Staging first, when a change wants it.** Put this line, on its own, in the squash
+commit's message when merging (web or cloud):
+
+```
+Web-Deploy: staging-first
+```
+
+Staging is then deployed and checked alone, and "Deploy Web App to Production" promotes
+that exact build afterwards — the old chain. It holds for every commit production does
+not have yet, so a later merge cannot carry a staged change straight out.
+
+A hand-run staging deploy stays on staging until promoted. To ship or roll back by hand:
+`gh workflow run "Deploy Web App to Production" --repo parob/homecast-cloud -f confirm=deploy`
+(`-f staging_run_id=RUN_ID` for an older build).
 
 **Critical:** Changes to relay code (`src/relay/local-handler.ts`, `src/server/`) affect the Mac app's WKWebView behavior. In cloud mode, the Mac app loads this code from `homecast.cloud`, NOT from the local bundle — so a merge to main changes relay behaviour in production. Rebuilding the Mac app alone is NOT sufficient for cloud mode; conversely, a running relay keeps its old bundle until the app **restarts**.
 
@@ -2030,7 +2052,9 @@ curl -s https://homecast.cloud/version.json
 curl -s https://staging.homecast.cloud/version.json
 
 # Check CI status
-cd ~/Documents/GitHub/homecast-cloud && gh run list --workflow "Deploy Web App to Production" --limit 3
+# The staging workflow is the one that deploys both; the production one is the record
+# (and the deploy itself, for a staging-first change).
+cd ~/Documents/GitHub/homecast-cloud && gh run list --workflow "Deploy Web App to Staging" --limit 3
 ```
 
 ### Environments
