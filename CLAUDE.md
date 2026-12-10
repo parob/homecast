@@ -1645,22 +1645,49 @@ measurements and the customer pages waiting to be published:
 
 ### Where a person meets it in the web app
 
-A tile used to exist only as a row under Settings › *home* › Apple Home: it could not be
-seen in Homecast and nothing offered to make one. Now:
+A tile used to exist only as a row under Settings › *home* › Apple Home, and then as a
+row of its own at the top of the home. Neither is where Apple Home has it. Now:
 
-- **Tiles are on the home.** `TilesSection` draws a Tiles row above the rooms on the
-  whole-home view. Each tile is the picture itself (`TilePicture`), with an "In Apple
-  Home" badge on the ones shown there. Edit arranges and hides; the order and the hidden
-  ones are in the home's layout (`tileOrder`, `visibility.hiddenTiles`), so a hidden tile
-  can still be in Apple Home.
-- **One drawing.** `paintTile` in `lib/apple-home/tile-render.ts` is what the relay hands
-  to Apple Home *and* what Homecast shows. Never redraw a tile in markup: the point of
-  showing it on the home is that it looks there the way it looks in Apple Home.
-- **A tile is made from a gallery** (`TileDialog`): the kinds, each drawn from this home's
-  own accessories, then one screen with what it shows, its name and the switch. Kinds:
-  `reading`, `readings` (up to four), `list` (up to five), `timer` (a virtual timer's time
-  left), `message` (a virtual text accessory's words). A stored tile of a kind a build does
-  not know is not offered (`readTile`).
+- **A tile is in a room, as a camera is.** `lib/apple-home/tile-rooms.ts` gives each tile
+  a stand-in accessory, and the dashboard lays it out in its room's own grid with
+  everything that already orders, sizes, hides and drags a grid. `TileWidget` draws it
+  the way `CameraWidget` draws a camera: the picture is the card, the name at its foot,
+  and opened it has the panel with the room's accessories under it (`CameraRoomRows`).
+  There is no Tiles row and no `tileOrder` / `hiddenTiles`.
+- **Which room** (`placeTile`): Apple Home's, once the tile is shown there and a person
+  has put it in a room (`appleHomeRoomId`, which only the server writes, from the
+  `appleHome.rooms` report); else the room chosen in Homecast (`roomId`); else worked out,
+  the one room everything on it is in (`automaticRoomId`, which the editor shows as
+  "Automatic"); else the home itself, with the other things that have no room.
+- **The stand-in is only ever in a grid.** It has no services, so anything that reads
+  accessories for another purpose must leave it out: it is exempt from the "nothing to
+  control" filter, kept out of the Status readings, and never pinned to the tab bar. The
+  grid redraws a card only when its accessory's values change, which a stand-in's never
+  do, so the tile as it is now reaches its card through `HomeTilesContext`.
+- **A tile is made of parts, not chosen from kinds.** `kind: 'parts'` with up to eight
+  `parts` in any mix: a `reading` (no `characteristicType` means the accessory's main
+  one), a virtual `timer`, `text` (a virtual text accessory's words, or words typed in),
+  the `clock`, and a `summary` worked out when drawn (lights on, open, unlocked, motion,
+  low battery, not responding; of the home or one room). The five old kinds are read
+  through `partsOf` and saved back as parts. The keys inside a part are the ones the
+  server rewrites on the way to the relay (`accessoryId`, `roomId`); a new key that holds
+  an id must be added to `ID_KEYS` in homecast-cloud or the relay cannot find the thing.
+- **One layout, three paintings.** `layoutParts` decides what fits (cells up to four, rows
+  beyond, a band for words, "+N" for what does not). `paintTile` paints Apple Home's two
+  drawings; `paintTileCard` paints Homecast's, for any size, with an inset to keep clear.
+  **The inset is measured from the card** (`useCardInset`), not assumed: where a card
+  writes its name differs by layout and grows with the reader's text size, and guessed,
+  the figure ran under the name. The canvas is measured by its laid-out size
+  (`clientWidth`), because a panel that is opening is scaled and a drawing made then is
+  small and stretched.
+- **Made from Create.** "Tile" is in the dashboard's Create chooser where tiles are
+  offered, and starts in the room you are in. The editor (`TileDialog`) is one screen:
+  suggested tiles worked out from this home to start from, what it shows, its name, its
+  room, and the switch.
+- **Names.** A tile is named for what it shows (`tileAutoName`) unless a person types a
+  name. Once Apple Home has said what it calls a shown tile or virtual accessory
+  (`nameFromAppleHome`, which only the server writes), the name is set there and both
+  editors show it without offering to change it, as they do the room.
 - **The switch is on each thing.** "Show in Apple Home" is in every accessory's ⋯ menu and
   right-click menu, through `AppleHomeShowContext`. A virtual accessory is shown as itself;
   a real accessory, which is in Apple Home already, gets a tile of the reading it is mostly
@@ -1771,11 +1798,16 @@ cannot fill in. Apple warns that the accessory is uncertified.
   never says "end". The bridge names the connection that set a stream up and says when
   that connection closes (`controllerLeft`); the thirty-second silence timer is only
   for a controller whose connection is still open.
-- **Apple Home decides which room a shown thing is in.** `appleHome.rooms {homeId}`
-  answers `{rooms: [{id, room, roomId, default?}]}` for the things a hosted bridge
-  holds, read from the home on the relay Mac by serial number
-  (`<bridge serial>-<accessory number>`). Read only: nothing is moved from Homecast. A
-  thing whose serial the home has not read yet is left out until it has.
+- **Apple Home decides which room a shown thing is in, and what it is called.**
+  `appleHome.rooms {homeId}` answers `{rooms: [{id, room, roomId, default?, name?}]}`
+  for the things a hosted bridge holds, read from the home on the relay Mac by serial
+  number (`<bridge serial>-<accessory number>`). Read only: nothing is moved or renamed
+  from Homecast. A thing whose serial the home has not read yet is left out until it
+  has. `name` is what the person sees in the Home app, read by `userFacingName` like
+  any other accessory's; the server stores it and marks the thing `nameFromAppleHome`,
+  after which Homecast's editors show the name and do not offer to change it. A tile is
+  placed in Homecast by the room reported here (`appleHomeRoomId`), in that room's own
+  grid, drawn like a camera.
 
 ### Files
 

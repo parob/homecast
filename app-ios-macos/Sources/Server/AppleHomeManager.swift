@@ -200,12 +200,20 @@ final class AppleHomeManager {
 
     // MARK: Where Apple Home has put things
 
-    /// Which room Apple Home has each of a bridge's things in.
+    /// Which room Apple Home has each of a bridge's things in, and what it
+    /// calls it.
     ///
     /// The bridge's accessories are in the home like any others, so this Mac
-    /// can see where the person put them. They are matched by serial number,
-    /// which carries the bridge's own and the number the bridge gave the
-    /// thing. Read only: nothing is ever moved from here.
+    /// can see where the person put them and what they named them. They are
+    /// matched by serial number, which carries the bridge's own and the number
+    /// the bridge gave the thing. Read only: nothing is ever moved or renamed
+    /// from here.
+    ///
+    /// Once a thing is shown in Apple Home, its name is Apple Home's to decide,
+    /// as its room is: a person renames it in the Home app and Homecast
+    /// follows. The name is read by the same rule as every other accessory's
+    /// (`AccessoryModel.userFacingName`), because the Home app puts a rename on
+    /// the service for some accessories and on the accessory for others.
     ///
     /// A thing whose serial the home has not read yet is left out, and asked
     /// for, so that it is there the next time.
@@ -221,6 +229,8 @@ final class AppleHomeManager {
                 guard let number = AppleHomeOwnRule.number(inSerial: serial, ofBridge: bridge.serial),
                       let id = bridge.itemID(forAccessoryNumber: number), shown.contains(id) else { continue }
                 var row: [String: Any] = ["id": id, "room": NSNull(), "roomId": NSNull()]
+                let name = AccessoryModel.userFacingName(of: accessory).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty { row["name"] = name }
                 if let room = accessory.room {
                     row["room"] = room.name
                     row["roomId"] = room.uniqueIdentifier.uuidString
