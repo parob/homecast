@@ -519,7 +519,8 @@ class HomeKitBridge: NSObject, ObservableObject, HomeKitManagerDelegate {
 
         // MARK: Apple Home (the bridges this Mac hosts; see AppleHomeManager)
         case "appleHome.status", "appleHome.serveAll", "appleHome.serve", "appleHome.stop", "appleHome.forgetHome",
-             "appleHome.setThings", "appleHome.setValue", "appleHome.setPicture", "appleHome.setOwnSerials":
+             "appleHome.setThings", "appleHome.setValue", "appleHome.setPicture", "appleHome.setOwnSerials",
+             "appleHome.rooms":
             // Which accessories are Homecast's own matters to anything that
             // reads a home, so the phone is told too. Hosting is the Mac's.
             if method == "appleHome.setOwnSerials" {
@@ -531,11 +532,15 @@ class HomeKitBridge: NSObject, ObservableObject, HomeKitManagerDelegate {
             let homeId = payload["homeId"] as? String ?? ""
             switch method {
             case "appleHome.serveAll":
-                return manager.serveAll(payload["bridges"] as? [[String: Any]] ?? [], ownSerials: payload["ownSerials"] as? [String] ?? [])
+                return manager.serveAll(payload["bridges"] as? [[String: Any]] ?? [], ownSerials: payload["ownSerials"] as? [String] ?? [],
+                                        forget: payload["forget"] as? [String] ?? [])
             case "appleHome.serve":
                 return manager.serve(payload)
             case "appleHome.stop":
-                return manager.stop(homeId: homeId)
+                // The home's bridge was removed in Homecast. Stopped and forgotten.
+                return manager.remove(homeId: homeId)
+            case "appleHome.rooms":
+                return manager.rooms(homeId: homeId, homes: homeKitManager.homes)
             case "appleHome.forgetHome":
                 return manager.forgetHome(homeId: homeId)
             case "appleHome.setThings":

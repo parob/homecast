@@ -36,6 +36,8 @@ struct HAPTLV {
         static let unknown: UInt8 = 1
         static let authentication: UInt8 = 2
         static let maxPeers: UInt8 = 4
+        /// The setup code has been tried wrong too many times to be tried again.
+        static let maxTries: UInt8 = 5
         static let unavailable: UInt8 = 6
         static let busy: UInt8 = 7
     }

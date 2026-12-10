@@ -32,6 +32,10 @@ final class HAPCharacteristic {
     fileprivate(set) var instanceID = 0
     /// Called on the server's queue after a controller writes a new value.
     var onWrite: ((Any) -> Void)?
+    /// Which connection made the write `onWrite` is being called for. Only a
+    /// number to tell connections apart: the server says the same number again
+    /// when that connection ends (`onControllerLeft`).
+    fileprivate(set) var writtenBy: Int?
 
     init(type: String, format: String, permissions: [String], value: Any? = nil, extras: [String: Any] = [:]) {
         self.type = type
@@ -95,6 +99,10 @@ struct HAPIdentity: Codable {
     /// change to them can be announced. Absent in identities saved before this existed.
     var databaseDigest: String?
     var pairings: [Pairing]
+    /// How many times a controller has tried the setup code and had it wrong,
+    /// over the whole life of this identity. Absent in identities saved before
+    /// this was counted, which reads as none.
+    var failedSetupAttempts: Int?
 
     static func make() -> HAPIdentity {
         let deviceID = HAPCrypto.random(6).map { String(format: "%02X", $0) }.joined(separator: ":")
@@ -130,6 +138,40 @@ struct HAPIdentity: Codable {
         guard let data = try? JSONEncoder().encode(self) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: url, options: .atomic)
+    }
+}
+
+// MARK: - Who may try the setup code
+
+/// Whose turn it is to try the setup code.
+///
+/// HomeKit lets one controller at a time attempt to pair with the code, and
+/// answers anyone else "busy". The turn belongs to a connection: it is given
+/// up when that connection finishes, fails or closes, and it can be taken from
+/// one that has stopped making progress, so a controller that began and walked
+/// away does not hold everyone else out.
+struct HAPSetupTurn<Holder: Hashable> {
+    private(set) var holder: Holder?
+    private var touched = Date.distantPast
+
+    /// Whether `who` may begin. `alive` says whether the present holder is
+    /// still there at all.
+    mutating func begin(_ who: Holder, now: Date = Date(), patience: TimeInterval, alive: (Holder) -> Bool) -> Bool {
+        if let holder, holder != who, alive(holder), now.timeIntervalSince(touched) < patience { return false }
+        holder = who
+        touched = now
+        return true
+    }
+
+    func belongs(to who: Holder) -> Bool { holder == who }
+
+    /// The holder made progress: its patience starts again.
+    mutating func touch(_ who: Holder, now: Date = Date()) {
+        if holder == who { touched = now }
+    }
+
+    mutating func release(_ who: Holder) {
+        if holder == who { holder = nil }
     }
 }
 
@@ -199,6 +241,21 @@ final class HAPAccessoryServer {
     var onAnnouncementChange: (() -> Void)?
     /// A controller's session began or ended. Called on the main queue.
     var onSessionsChange: (() -> Void)?
+    /// A connection ended. Called on the server's queue with the number
+    /// `HAPCharacteristic.writtenBy` carried for its writes, so that whatever
+    /// a controller started (a live stream) can end with it.
+    var onControllerLeft: ((Int) -> Void)?
+
+    /// How many wrong tries at the setup code an identity is allowed, ever.
+    /// After that every attempt is refused until the bridge is given a new
+    /// identity, and with it a new code. An eight-digit code tried a hundred
+    /// times is found one time in a million.
+    static var setupAttemptLimit = 100
+    /// How long the controller whose turn it is may go without a step before
+    /// another may take the turn. Long, because a person may be typing the
+    /// code between the first step and the second.
+    static var setupPatience: TimeInterval = 300
+    private var setupTurn = HAPSetupTurn<ObjectIdentifier>()
 
     /// `identity`, when given, is who this bridge is: it comes from wherever
     /// the bridge's memory is kept (Homecast's server, for a home whose bridge
@@ -358,6 +415,12 @@ final class HAPAccessoryServer {
         let before = Date().addingTimeInterval(-Self.steadyAfter)
         return queue.sync { connections.values.filter { $0.writeKey != nil && ($0.sessionSince ?? .distantFuture) <= before }.count }
     }
+    /// How many times the setup code has been tried and been wrong.
+    var failedSetupAttempts: Int { queue.sync { identity.failedSetupAttempts ?? 0 } }
+    /// Whether the code has been tried wrong so often that it is no longer accepted.
+    var setupIsLocked: Bool { queue.sync { setupLocked } }
+    /// Call on the queue.
+    private var setupLocked: Bool { (identity.failedSetupAttempts ?? 0) >= HAPAccessoryServer.setupAttemptLimit }
     /// Everything the bridge remembers, to be kept safe.
     var remembered: HAPIdentity { queue.sync { identity } }
     /// What to announce for Apple Home to find this bridge: at the front door
@@ -436,8 +499,13 @@ final class HAPAccessoryServer {
             spareTimer = nil
             listener?.cancel()
             listener = nil
-            for connection in connections.values { connection.network.cancel() }
+            for connection in connections.values {
+                connection.network.cancel()
+                // Forgotten below, so its own ending will find nobody to tell.
+                onControllerLeft?(connection.number)
+            }
             connections.removeAll()
+            setupTurn = HAPSetupTurn()
         }
     }
 
@@ -710,7 +778,10 @@ final class HAPAccessoryServer {
             case .failed, .cancelled:
                 self.trace?("connection \(connection.number) closed")
                 let hadSession = connection.writeKey != nil
+                guard self.connections[ObjectIdentifier(connection)] != nil else { return }
                 self.connections[ObjectIdentifier(connection)] = nil
+                self.setupTurn.release(ObjectIdentifier(connection))
+                self.onControllerLeft?(connection.number)
                 if hadSession { self.sessionsChanged() }
                 // Whatever this was, the front door should have its spares.
                 self.topUpSoon(after: 0.2)
@@ -948,11 +1019,21 @@ final class HAPAccessoryServer {
 
     private func pairSetup(_ request: Request, _ connection: Connection) {
         let tlv = HAPTLV(request.body)
+        let turn = ObjectIdentifier(connection)
         switch tlv.byte(HAPTLV.Kind.state) {
         case 1:
             guard identity.pairings.isEmpty else {
                 // Already owned: further controllers are added by the owner, not by the setup code.
                 replyPairingError(connection, state: 2, code: HAPTLV.ErrorCode.unavailable)
+                return
+            }
+            guard !setupLocked else {
+                replyPairingError(connection, state: 2, code: HAPTLV.ErrorCode.maxTries)
+                return
+            }
+            // One controller at a time. Whoever else asks is told to come back.
+            guard setupTurn.begin(turn, patience: HAPAccessoryServer.setupPatience, alive: { connections[$0] != nil }) else {
+                replyPairingError(connection, state: 2, code: HAPTLV.ErrorCode.busy)
                 return
             }
             let setup = HAPSRPServer(username: "Pair-Setup", password: identity.setupCode)
@@ -965,14 +1046,34 @@ final class HAPAccessoryServer {
             }
 
         case 3:
-            guard let setup = connection.setup,
-                  let publicKey = tlv[HAPTLV.Kind.publicKey], let proof = tlv[HAPTLV.Kind.proof],
-                  let result = setup.finish(clientPublicKey: publicKey, clientProof: proof)
+            // Only the controller whose turn it is, and only on what it began:
+            // a turn that was taken from it (it went quiet) is not got back by
+            // carrying on.
+            guard let setup = connection.setup, setupTurn.belongs(to: turn), !setupLocked,
+                  let publicKey = tlv[HAPTLV.Kind.publicKey], let proof = tlv[HAPTLV.Kind.proof]
             else {
-                log("pair-setup: the controller's proof did not match the setup code")
+                connection.setup = nil
+                setupTurn.release(turn)
+                replyPairingError(connection, state: 4, code: setupLocked ? HAPTLV.ErrorCode.maxTries : HAPTLV.ErrorCode.unknown)
+                return
+            }
+            guard let result = setup.finish(clientPublicKey: publicKey, clientProof: proof) else {
+                // A wrong code. It is counted, and kept: the count has to
+                // outlast this app, or restarting it would be a way round it.
+                // One try to a setup: a second guess starts again from step 1.
+                connection.setup = nil
+                setupTurn.release(turn)
+                let failed = (identity.failedSetupAttempts ?? 0) + 1
+                identity.failedSetupAttempts = failed
+                remember()
+                log("pair-setup: the controller's proof did not match the setup code (\(failed) wrong so far)")
+                if setupLocked {
+                    log("pair-setup: the setup code has been tried wrong \(failed) times and is no longer accepted")
+                }
                 replyPairingError(connection, state: 4, code: HAPTLV.ErrorCode.authentication)
                 return
             }
+            setupTurn.touch(turn)
             connection.setupKey = result.key
             replyPairing(connection) { reply in
                 reply.append(HAPTLV.Kind.state, byte: 4)
@@ -980,7 +1081,13 @@ final class HAPAccessoryServer {
             }
 
         case 5:
-            guard let sessionKey = connection.setupKey, let sealed = tlv[HAPTLV.Kind.encryptedData] else {
+            // However this step ends, the attempt is over and the turn is free.
+            defer {
+                connection.setup = nil
+                connection.setupKey = nil
+                setupTurn.release(turn)
+            }
+            guard setupTurn.belongs(to: turn), let sessionKey = connection.setupKey, let sealed = tlv[HAPTLV.Kind.encryptedData] else {
                 replyPairingError(connection, state: 6, code: HAPTLV.ErrorCode.unknown)
                 return
             }
@@ -1029,8 +1136,6 @@ final class HAPAccessoryServer {
             let identifier = String(decoding: controllerID, as: UTF8.self)
             identity.pairings.removeAll { $0.identifier == identifier }
             identity.pairings.append(.init(identifier: identifier, publicKey: controllerKey, isAdmin: true))
-            connection.setup = nil
-            connection.setupKey = nil
             log("paired with a controller")
             pairingsChanged()
             replyPairing(connection) { reply in
@@ -1039,6 +1144,8 @@ final class HAPAccessoryServer {
             }
 
         default:
+            connection.setup = nil
+            setupTurn.release(turn)
             replyPairingError(connection, state: 2, code: HAPTLV.ErrorCode.unknown)
         }
     }
@@ -1291,6 +1398,7 @@ final class HAPAccessoryServer {
             if let value = item["value"], !(value is NSNull) {
                 if characteristic.isWritable {
                     characteristic.value = value
+                    characteristic.writtenBy = connection.number
                     characteristic.onWrite?(value)
                     // "r" asks for the value the write produced, in the same answer.
                     if item["r"] as? Bool == true {
