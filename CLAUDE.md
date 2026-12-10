@@ -321,6 +321,7 @@ for silent handshakes, reconnects, explicit closes and late callbacks.
 | `app-web/src/components/settings/SettingsDialog.tsx` | The Settings shell: which page is showing, the desktop menu (the open home's pages under its name), the phone's index and push stack. See **Settings** below |
 | `app-web/src/lib/settings-nav.ts` | Pure catalog of Settings pages, their groups and gates, where old links land, and the search entries (unit-tested) |
 | `app-web/src/components/settings/kit.tsx` | What every Settings page is built from (page header, group, row, switch row, fact, segmented control) and the layout context pages navigate through |
+| `app-web/src/lib/settings-tones.ts` | The colours of Settings' icon tiles on a phone; a page's colour is written once, here and in the two catalogs |
 | `app-web/src/components/settings/HomesSection.tsx` | Settings → Homes: the setup card, a row per home (status, how it connects, who has it), homes shared with you. **Add a home** opens `AddHomeChooser` — the three ways in; only the cloud relay's has a setup |
 | `app-web/src/lib/homes-list.ts` | Pure join of homes and cloud-relay enrolments, and the three setup steps (unit-tested) |
 | `app-web/src/components/settings/HomeDetailView.tsx` | One home's settings: the live-home poll, and a router over the home's **pages** (Overview, Sharing, one per feature). With no page asked for (a phone) it draws the home's menu |
@@ -960,6 +961,34 @@ full-screen push stack — index → page, or index → a home's menu → one of
 pages → (a share link) — and the index rows carry a summary of what is behind
 them. Both are seeded when the dialog opens, because `useIsMobile()` starts
 undefined; guard the seed on it and a deep link lands on the index.
+
+**On a phone Settings is drawn the way iOS draws its own**: a grey page, white
+cards with no outline, and a colour tile at the head of each row. The desktop
+layout is not.
+
+- The colours are **token overrides scoped to the sheet** — `.settings-grouped`
+  in `index.css`, a class on the phone's `DialogContent`. Pages inside follow
+  without knowing; a menu or dialog opened from Settings is portaled outside
+  the sheet and keeps the app's own. The sheet's background must stay a plain
+  `background-color`: iOS Safari colours its bars from it and
+  `useSurfaceThemeColor` reads it.
+- **There is no dark version, because the app has no dark mode**: nothing
+  applies `.dark`, so that token block and every `dark:` utility are inert.
+- A page's colour is written once: `SETTINGS_PAGE_TONE` and `HOME_PAGE_TONE`,
+  over `lib/settings-tones.ts`. Rows that open a page are `SettingsNavRow`
+  (tile, name, value, arrow); a row that is an action and not a page (Add a
+  home) passes `action` and is written in the accent colour with no arrow.
+- A row's dividing line starts at its words. The line is the card's
+  (`divide-y`); the row covers it as far as the words (`INSET_RULE` in the
+  kit), so it needs no knowledge of how wide the icon is.
+- Whoever is signed in heads the index and opens Account, so Account is not
+  also a row there (`settingsPhoneIndex`); with nobody to name, it is a row.
+  Read the name through `useAccountName`, not the auth context: the context is
+  not refreshed by a save.
+- A home's menu is headed by the home itself, so the dialog's bar leaves the
+  name to that card.
+- The cloud package's pages (Plan, Agent, the relay page) draw their own boxes
+  and are not restyled by any of this.
 
 **Old page ids still resolve.** `advanced` and `app` land on Help & About,
 `local-mode` on its Local Mode group, `api-access` and `webhooks` on Connected
