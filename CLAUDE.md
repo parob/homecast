@@ -1747,11 +1747,16 @@ cannot fill in. Apple warns that the accessory is uncertified.
   never says "end". The bridge names the connection that set a stream up and says when
   that connection closes (`controllerLeft`); the thirty-second silence timer is only
   for a controller whose connection is still open.
-- **Apple Home decides which room a shown thing is in.** `appleHome.rooms {homeId}`
-  answers `{rooms: [{id, room, roomId, default?}]}` for the things a hosted bridge
-  holds, read from the home on the relay Mac by serial number
-  (`<bridge serial>-<accessory number>`). Read only: nothing is moved from Homecast. A
-  thing whose serial the home has not read yet is left out until it has.
+- **Apple Home decides which room a shown thing is in, and what it is called.**
+  `appleHome.rooms {homeId}` answers `{rooms: [{id, room, roomId, default?, name?}]}`
+  for the things a hosted bridge holds, read from the home on the relay Mac by serial
+  number (`<bridge serial>-<accessory number>`). Read only: nothing is moved or renamed
+  from Homecast. A thing whose serial the home has not read yet is left out until it
+  has. `name` is what the person sees in the Home app, read by `userFacingName` like
+  any other accessory's; the server stores it and marks the thing `nameFromAppleHome`,
+  after which Homecast's editors show the name and do not offer to change it. A tile is
+  placed in Homecast by the room reported here (`appleHomeRoomId`), in that room's own
+  grid, drawn like a camera.
 
 ### Files
 
