@@ -1887,6 +1887,30 @@ bundle; its two WebAssembly files (about 5 MB, 2.2 MB compressed) load on first 
 - **Apple Home pulls a still, it is never pushed one:** about every 10 seconds on the
   home's network and every 60 away. A tile that changes faster than that is not seen
   to.
+- **History is asked for, never fetched by the program.** A program names up to four
+  stretches (`export const history = { day: { reading, of, span, as } }`); the seam
+  (`tiles/history.ts`) reads them through the same layer Analytics uses
+  (`src/history/fetch.ts`) and hands each over as at most 96 points. A stretch is
+  **always** handed over: with its lines, or `missing: true` and a `reason` (`off`,
+  `none`, `waiting`, `unavailable`). A first drawing does not wait for history; it says
+  `waiting` and the tile is drawn again when it arrives. The Analytics gate
+  (`HistoryContext`) decides whether there is any, so a share link with analytics off
+  gets `off` and asks the server nothing.
+- **The relay asks for history by the ids HomeKit gave it, the app by stable ids.** The
+  server's `find_series_batch` (`homecast-cloud/server/homecast/history/query.py`)
+  matches the stable id first and resolves what is left. Before that, a graph tile
+  drew in the app and said "No history yet" in Apple Home.
+- **A program is stored with the kit it was made with** (`program.kit`,
+  `tile-engine/kit/version.ts`). Raise `KIT_VERSION` whenever a program could be written
+  that an older engine cannot run: a new helper, a new field in what `draw` is handed.
+  A device whose engine is older says "Reload Homecast to see this" and does not run
+  it; the relay hands Apple Home nothing, so it keeps the last picture. Without the
+  number, a new tile was an error on every device that had not reloaded, the relay
+  first among them (it reloads once a day).
+- **Agent's reference is in parts.** One tool result holds about 12,000 characters, so
+  graphs and outside data are parts asked for by name (`get_tile_guide` with `part`),
+  and a test fails when any part outgrows a result. Do not grow the main part past
+  that; add a part.
 
 **Traps met building it.**
 
@@ -1908,6 +1932,11 @@ bundle; its two WebAssembly files (about 5 MB, 2.2 MB compressed) load on first 
   in vitest, so a throwaway test can write every ready-made tile as PNGs in each
   shape. Doing that found four faults no assertion had (a one-line card drawn at 5px,
   names cut off, a wide short card overflowing, a degree sign drawn tiny).
+- `figure(20.5, '°')` once drew the sign as a small unit beside the number: a speck. A
+  lone sign that belongs to its number (`°`, `%`) is drawn with it, at its size.
+- iCloud leaves copies beside files it cannot reconcile ("batteries 2.js"), and
+  `git add -A` commits them. Five reached a branch. The isolation test now fails on a
+  copy in either folder; look at `git status` before adding everything.
 - `relay_pull_logs` does not work on the managed relay. The build a relay runs is in
   the WebSocket connect line in Cloud Logging (`app_build=<commit>`).
 
