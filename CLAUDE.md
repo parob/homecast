@@ -1921,11 +1921,33 @@ bundle; its two WebAssembly files (about 5 MB, 2.2 MB compressed) load on first 
   `zone: [a, b]`, which the kit did not read), plus `band: true`, which the reference
   taught and which switched the band off. Whatever the reference teaches, the kit must
   take, and a test in `test_tile_program_guide.py` pins each correction.
+- **Test the ready-made tiles against a home shaped like a real one.** The first real
+  relay to try them (2026-12-11: eight rooms, 82 accessories, names like "Bedroom 2 Air
+  Conditioner Power") said three did not fit, after every test had passed against a
+  fixture of short names. `BUSY_HOME` in `tile-engine/__tests__/assets.ts` is that home,
+  and every ready-made tile is tested against it at every size down to the card a
+  program is tried at (172 × 105 with the name across its foot).
+- **A small card says its main thing before it says everything.** `line(text, { spare:
+  true })` marks a line a card may leave out. A card that would have to shrink its
+  words below three quarters of their size to keep it leaves it out (`painter.ts`); the
+  whole picture and the glance always have it. Mark the second line of a tile so, never
+  the first.
+- **A trial is given the home's id, and waits.** The relay once tried a program against
+  a home with no id (`tryTile`), so a trial had no history, no outside data and no time
+  on any state, and Agent was told a graph tile said "No history yet" of a home with 543
+  recorded series. A picture never waits for history; a trial does, up to
+  `SETTLE_MS` (12 s), because it is read once by whoever is judging what the tile says.
+- **Fonts are Inter, in parts.** The letters English uses load with the engine. Accented
+  Latin, Vietnamese, Cyrillic and Greek are each fetched the first time a tile has a
+  character from one (`kit/fonts.ts`, `EngineAssets.moreFonts`), registered under a
+  family of their own and listed after `Inter`. Chinese, Japanese, Korean, Arabic,
+  Hebrew, Thai and emoji have no font and say `cannot_draw`.
 - **Every face of `faces` is built before one is chosen.** JavaScript works out each
   entry's `body` as the list is written, so `hazards[0].name` in a face that is not shown
   still stops the program. The reference says to write `hazards[0]?.name`.
 - **Agent's reference is in parts.** One tool result holds about 12,000 characters, so
-  graphs and outside data are parts asked for by name (`get_tile_guide` with `part`),
+  graphs, outside data and virtual accessories are parts asked for by name
+  (`get_tile_guide` with `part`),
   and a test fails when any part outgrows a result. Do not grow the main part past
   that; add a part.
 
@@ -1951,6 +1973,12 @@ bundle; its two WebAssembly files (about 5 MB, 2.2 MB compressed) load on first 
   names cut off, a wide short card overflowing, a degree sign drawn tiny).
 - `figure(20.5, '°')` once drew the sign as a small unit beside the number: a speck. A
   lone sign that belongs to its number (`°`, `%`) is drawn with it, at its size.
+- A picture holds letters as shapes, not text, so a test cannot read what was drawn.
+  Count the shapes (`<use ` in the SVG) against the same tile without the words in
+  question.
+- To ask a real relay what a tile would say without saving anything, call
+  `homes_tile_programs.try_on_relay(device_id, home_id, source, {})` from the debug
+  connector. That is how the faults above were found.
 - iCloud leaves copies beside files it cannot reconcile ("batteries 2.js"), and
   `git add -A` commits them. Five reached a branch. The isolation test now fails on a
   copy in either folder; look at `git status` before adding everything.
