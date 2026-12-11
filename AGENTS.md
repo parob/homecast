@@ -1809,6 +1809,108 @@ cannot fill in. Apple warns that the accessory is uncertified.
   placed in Homecast by the room reported here (`appleHomeRoomId`), in that room's own
   grid, drawn like a camera.
 
+### Tiles drawn by a program (the tile engine)
+
+A tile is either a list of parts (above) or, since 2026-12-11, `kind: 'program'`: a
+small JavaScript program is handed the home as plain data and returns HTML, which is
+drawn as the tile's picture. What such a tile can show is whatever its program can
+work out. Ready-made tiles and tiles Agent writes are the same kind of thing.
+
+**Two folders, and the line between them is tested.**
+
+| Folder | What it is |
+|--------|------------|
+| `app-web/src/tile-engine/` | The engine. Knows nothing about Homecast: a program and plain data in, a picture and a list of problems out. Its `README.md` is the contract |
+| `app-web/src/tiles/` | The seam, the only code that knows both sides: the home as a snapshot, when states changed, history, outside data, the card, the code view |
+
+`tile-engine/__tests__/isolation.test.ts` reads every import in the app. Nothing in the
+engine may import from outside its folder, and nothing outside may import deeper than
+`@/tile-engine`. A new kind of integration is a new field in `TileInput`, filled in by
+the seam; it is never an import into the engine.
+
+**How a tile is drawn.**
+
+1. The program runs **sealed**, in QuickJS compiled to WebAssembly (`runner.ts`). There
+   is no page, network or storage inside. Input goes in as JSON, HTML comes out as a
+   string. Each run is a new engine with a limit on time (250 ms, counted from when the
+   program starts, not from when the kit loads) and memory (8 MB).
+2. It returns HTML built from the house style's pieces (`kit/prelude.js`: `tile`,
+   `faces`, `figure`, `words`, `line`, `rows`, `bars`, `columns`, `ring`, `cells`,
+   `blocks`, `dots`), or its own. `html` escapes everything put into it, so words from a
+   home or from outside can never become markup.
+3. The HTML is painted **with no browser** by Takumi, also WebAssembly (`painter.ts`):
+   SVG for the app, JPEG for Apple Home. That is why a tile is the same picture on the
+   relay, on a phone and in a test. The layout is measured, so "does not fit", "too
+   small to read" and "no font draws this" are reported, not just drawn.
+
+In the app all of it runs in **one worker** (`engine.worker.ts`, through `browser.ts`),
+started the first time a tile is drawn. Nothing of the engine is in the app's own
+bundle; its two WebAssembly files (about 5 MB, 2.2 MB compressed) load on first use.
+
+**Rules that are load-bearing.**
+
+- **A tile has no buttons and keeps nothing between pictures.** Where one needs
+  pressing or remembering, it reads a virtual accessory (a switch, a counter, a mode,
+  a timer) that is in the home in its own right. The test for making one is whether it
+  is worth having without the tile. Do not add tile-private state to the contract.
+- **The engine never fetches.** Outside data is named by the program
+  (`export const sources`) and fetched by the **server** (`tileSources`), which is the
+  one place that refuses an address it should not call. A phone fetching it would let a
+  page call anything on the network it is on. Where the server does not know
+  the question (an older server, Community), a program is told "Not available here"
+  and the server is left alone for ten minutes (`tiles/sources.ts`).
+- **Agent writes programs through its ordinary tile tools** (`create_tile`,
+  `update_tile` with `program`), and nothing is kept until it has been **tried on the
+  relay** (`tile.try`, `tiles/try.ts`): drawn as a whole picture, as Apple Home's glance
+  and as a small card, with what is wrong said in words. The reference Agent reads
+  before writing one is `homecast-cloud/server/homecast/api/tile_program_guide.py`; the
+  names a program can call are pinned on both sides
+  (`tile-engine/__tests__/prelude-names.test.ts`), so adding a helper means changing
+  that list and that reference together. A relay still on a web app from before
+  `tile.try` answers that it cannot try, and nothing is saved.
+- **A program is handed, for each source, the data or why there is none**
+  (`{ ok: true, data, at }` or `{ ok: false, reason }`), and for a state, the time it
+  changed or `null`. Every ready-made tile draws something sensible with nothing.
+- **Sizes are in em, and the frame says what an em is** (a hundredth of the picture's
+  width). A program that writes pixels is wrong at every size but one. A card is drawn
+  as large as what it shows allows (two layout passes in `painter.ts`), not at a fixed
+  scale: at a fixed scale a one-line tile drew at 5px.
+- **A chosen room or accessory is stored as `{ roomId }` or `{ accessoryId }`**, never a
+  bare id under the setting's own name. The server rewrites ids for the relay by the
+  name of the key that holds them (`ID_KEYS`), so a bare id reaches the relay as an id
+  it has never heard of. `chosenSettings` hands the program the id itself.
+- **When a state changed is only known to a device that was watching.**
+  `tiles/changes.ts` stamps a state the first time it is seen to differ, and keeps the
+  stamps in browser storage. What was already so at first sight has no time. The relay
+  looks every half minute, so Apple Home's pictures have the times; a phone knows only
+  what changed while it was open.
+- **Apple Home pulls a still, it is never pushed one:** about every 10 seconds on the
+  home's network and every 60 away. A tile that changes faster than that is not seen
+  to.
+
+**Traps met building it.**
+
+- Takumi's own types add to React's `CSSProperties` for the whole program, which broke
+  the typecheck of an unrelated file. `tsconfig.app.json` maps `@takumi-rs/wasm` to
+  `tile-engine/vendor/takumi.d.ts`, which declares only what the engine uses.
+- The worker loads WebAssembly on demand, which splits it into chunks, so
+  `vite.config.ts` has `worker: { format: 'es' }`.
+- The engine's libraries are named in `optimizeDeps.include`. Found only when the first
+  tile was drawn, the dev server prepared them then and **reloaded every open page**,
+  which failed whatever browser test was running beside the tile one. It looked like
+  two unrelated flaky specs in one shard.
+- A big native call inside QuickJS (`'x'.repeat(1e6)`) takes seconds and cannot be
+  interrupted from within. That is why the engine is in a worker with a watch on it
+  that ends the worker.
+- The font has no tick mark. A character no font here draws is reported
+  (`cannot_draw`); marks and icons are drawings.
+- To look at tiles without a browser or a server, draw them in a test: the engine runs
+  in vitest, so a throwaway test can write every ready-made tile as PNGs in each
+  shape. Doing that found four faults no assertion had (a one-line card drawn at 5px,
+  names cut off, a wide short card overflowing, a degree sign drawn tiny).
+- `relay_pull_logs` does not work on the managed relay. The build a relay runs is in
+  the WebSocket connect line in Cloud Logging (`app_build=<commit>`).
+
 ### Files
 
 | File | Purpose |
