@@ -1856,7 +1856,18 @@ bundle; its two WebAssembly files (about 5 MB, 2.2 MB compressed) load on first 
 - **The engine never fetches.** Outside data is named by the program
   (`export const sources`) and fetched by the **server** (`tileSources`), which is the
   one place that refuses an address it should not call. A phone fetching it would let a
-  page call anything on the network it is on.
+  page call anything on the network it is on. Where the server does not know
+  the question (an older server, Community), a program is told "Not available here"
+  and the server is left alone for ten minutes (`tiles/sources.ts`).
+- **Agent writes programs through its ordinary tile tools** (`create_tile`,
+  `update_tile` with `program`), and nothing is kept until it has been **tried on the
+  relay** (`tile.try`, `tiles/try.ts`): drawn as a whole picture, as Apple Home's glance
+  and as a small card, with what is wrong said in words. The reference Agent reads
+  before writing one is `homecast-cloud/server/homecast/api/tile_program_guide.py`; the
+  names a program can call are pinned on both sides
+  (`tile-engine/__tests__/prelude-names.test.ts`), so adding a helper means changing
+  that list and that reference together. A relay still on a web app from before
+  `tile.try` answers that it cannot try, and nothing is saved.
 - **A program is handed, for each source, the data or why there is none**
   (`{ ok: true, data, at }` or `{ ok: false, reason }`), and for a state, the time it
   changed or `null`. Every ready-made tile draws something sensible with nothing.
@@ -1893,6 +1904,10 @@ bundle; its two WebAssembly files (about 5 MB, 2.2 MB compressed) load on first 
   that ends the worker.
 - The font has no tick mark. A character no font here draws is reported
   (`cannot_draw`); marks and icons are drawings.
+- To look at tiles without a browser or a server, draw them in a test: the engine runs
+  in vitest, so a throwaway test can write every ready-made tile as PNGs in each
+  shape. Doing that found four faults no assertion had (a one-line card drawn at 5px,
+  names cut off, a wide short card overflowing, a degree sign drawn tiny).
 - `relay_pull_logs` does not work on the managed relay. The build a relay runs is in
   the WebSocket connect line in Cloud Logging (`app_build=<commit>`).
 
