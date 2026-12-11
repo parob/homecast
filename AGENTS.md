@@ -1907,6 +1907,23 @@ bundle; its two WebAssembly files (about 5 MB, 2.2 MB compressed) load on first 
   it; the relay hands Apple Home nothing, so it keeps the last picture. Without the
   number, a new tile was an error on every device that had not reloaded, the relay
   first among them (it reloads once a day).
+- **"Runs with nothing flagged" is not "says the right thing".** The trial on the relay
+  catches a program that stops, is slow, or does not fit. It cannot tell a tile that
+  says "All shut" with a door open. Test the reference the way it was tested on
+  2026-12-11: give a fresh model **only** `tile_program_guide()` and its parts, with a
+  dozen asks in a person's words, have it write each program once without running
+  anything, then try them through the real seam in a throwaway vitest (mock
+  `@/tile-engine`'s `tileEngine` to `createCoreEngine(TEST_ASSETS)`, switch mock history
+  on, stub `../sources`) against a home with contact sensors, virtual accessories and
+  something unreachable, and **look at the pictures**. Thirty-six programs: thirty-five
+  ran first time, and the first round still had two that were wrong, each from a line
+  in the reference (doors looked for by kind, when a door with a sensor is `contact`;
+  `zone: [a, b]`, which the kit did not read), plus `band: true`, which the reference
+  taught and which switched the band off. Whatever the reference teaches, the kit must
+  take, and a test in `test_tile_program_guide.py` pins each correction.
+- **Every face of `faces` is built before one is chosen.** JavaScript works out each
+  entry's `body` as the list is written, so `hazards[0].name` in a face that is not shown
+  still stops the program. The reference says to write `hazards[0]?.name`.
 - **Agent's reference is in parts.** One tool result holds about 12,000 characters, so
   graphs and outside data are parts asked for by name (`get_tile_guide` with `part`),
   and a test fails when any part outgrows a result. Do not grow the main part past
