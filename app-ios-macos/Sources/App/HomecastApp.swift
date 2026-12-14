@@ -1979,6 +1979,11 @@ struct WebViewContainer: UIViewRepresentable {
 
         // On Mac, disable content inset adjustment for full-bleed layout
         webView.scrollView.contentInsetAdjustmentBehavior = .never
+        // The page draws its own header. UIKit's top edge effect otherwise
+        // leaves a tinted strip and hairline behind the Mac window buttons.
+        if #available(macCatalyst 26.0, *) {
+            webView.scrollView.topEdgeEffect.isHidden = true
+        }
         webView.scrollView.bounces = false
         // Disable pinch-to-zoom — the web app handles its own layout
         webView.scrollView.minimumZoomScale = 1.0
