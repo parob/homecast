@@ -10,8 +10,6 @@
 		E1000001A /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1000001F /* NotificationService.swift */; };
 		E1000030A /* HomecastNotificationService.appex in Embed PlugIns */ = {isa = PBXBuildFile; fileRef = E1000000P /* HomecastNotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		42271B042F1EB6E3000D70CF /* HomeKitBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42271B032F1EB6E3000D70CF /* HomeKitBridge.swift */; };
-		42271B052F1EB6E3000D70CF /* HomeKitBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42271B032F1EB6E3000D70CF /* HomeKitBridge.swift */; };
-		42792F432F3386C200FFF6F0 /* ModeButtonGroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42792F422F3386C200FFF6F0 /* ModeButtonGroup.swift */; };
 		A1000001A /* HomecastApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000001F /* HomecastApp.swift */; };
 		C10000AC0 /* CameraEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000AC1 /* CameraEngine.swift */; };
 		A1000002A /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000002F /* AppDelegate.swift */; };
@@ -30,28 +28,6 @@
 		A1000021A /* AppKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1000012F /* AppKit.framework */; };
 		A1000024A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A1000024F /* Assets.xcassets */; };
 		A1000030A /* MenuBarPlugin.bundle in Embed PlugIns */ = {isa = PBXBuildFile; fileRef = A2000000P /* MenuBarPlugin.bundle */; platformFilter = maccatalyst; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
-		B1000001A /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000001F /* DesignSystem.swift */; };
-		B1000002A /* Protocols.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000002F /* Protocols.swift */; };
-		B1000003A /* ModernSlider.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000003F /* ModernSlider.swift */; };
-		B1000004A /* ToggleSwitch.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000004F /* ToggleSwitch.swift */; };
-		B1000005A /* HighlightingMenuItemView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000005F /* HighlightingMenuItemView.swift */; };
-		B1000006A /* SwitchMenuItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000006F /* SwitchMenuItem.swift */; };
-		B1000007A /* LightMenuItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000007F /* LightMenuItem.swift */; };
-		B1000008A /* BlindMenuItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000008F /* BlindMenuItem.swift */; };
-		B1000009A /* SensorMenuItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000009F /* SensorMenuItem.swift */; };
-		B1000010A /* LockMenuItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000010F /* LockMenuItem.swift */; };
-		B1000011A /* GarageDoorMenuItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000011F /* GarageDoorMenuItem.swift */; };
-		B1000012A /* ThermostatMenuItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000012F /* ThermostatMenuItem.swift */; };
-		B1000013A /* GroupMenuItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000013F /* GroupMenuItem.swift */; };
-		B1000014A /* PhosphorIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000014F /* PhosphorIcon.swift */; };
-		B1000015A /* ModeButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000015F /* ModeButton.swift */; };
-		B1000016A /* ColorConversion.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000016F /* ColorConversion.swift */; };
-		B1000017A /* ColorPickerViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000017F /* ColorPickerViews.swift */; };
-		B1000018A /* SubmenuItemView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000018F /* SubmenuItemView.swift */; };
-		B1000019A /* SecuritySystemMenuItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000019F /* SecuritySystemMenuItem.swift */; };
-		B1000020A /* AreaSummaryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000020F /* AreaSummaryView.swift */; };
-		B1000021A /* SmokeAlarmMenuItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000021F /* SmokeAlarmMenuItem.swift */; };
-		B1000022A /* RemoteMenuItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000022F /* RemoteMenuItem.swift */; };
 		B1000023A /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B1000023F /* PrivacyInfo.xcprivacy */; };
 		B1000024A /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = B1000024G /* InfoPlist.strings */; };
 		B1000025A /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = B1000025F /* LaunchScreen.storyboard */; };
@@ -121,7 +97,6 @@
 		E1000001F /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
 		E1000002F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		42271B032F1EB6E3000D70CF /* HomeKitBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeKitBridge.swift; sourceTree = "<group>"; };
-		42792F422F3386C200FFF6F0 /* ModeButtonGroup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModeButtonGroup.swift; sourceTree = "<group>"; };
 		42BCDD2C2FA7725000692926 /* Products.storekit */ = {isa = PBXFileReference; lastKnownFileType = text; path = Products.storekit; sourceTree = "<group>"; };
 		A1000001F /* HomecastApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomecastApp.swift; sourceTree = "<group>"; };
 		C10000AC1 /* CameraEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraEngine.swift; sourceTree = "<group>"; };
@@ -145,28 +120,6 @@
 		A1000024F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A2000000P /* MenuBarPlugin.bundle */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MenuBarPlugin.bundle; sourceTree = BUILT_PRODUCTS_DIR; };
 		A3000000P /* Homecast.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Homecast.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		B1000001F /* DesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystem.swift; sourceTree = "<group>"; };
-		B1000002F /* Protocols.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Protocols.swift; sourceTree = "<group>"; };
-		B1000003F /* ModernSlider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModernSlider.swift; sourceTree = "<group>"; };
-		B1000004F /* ToggleSwitch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToggleSwitch.swift; sourceTree = "<group>"; };
-		B1000005F /* HighlightingMenuItemView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HighlightingMenuItemView.swift; sourceTree = "<group>"; };
-		B1000006F /* SwitchMenuItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwitchMenuItem.swift; sourceTree = "<group>"; };
-		B1000007F /* LightMenuItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LightMenuItem.swift; sourceTree = "<group>"; };
-		B1000008F /* BlindMenuItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlindMenuItem.swift; sourceTree = "<group>"; };
-		B1000009F /* SensorMenuItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensorMenuItem.swift; sourceTree = "<group>"; };
-		B1000010F /* LockMenuItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockMenuItem.swift; sourceTree = "<group>"; };
-		B1000011F /* GarageDoorMenuItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GarageDoorMenuItem.swift; sourceTree = "<group>"; };
-		B1000012F /* ThermostatMenuItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThermostatMenuItem.swift; sourceTree = "<group>"; };
-		B1000013F /* GroupMenuItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupMenuItem.swift; sourceTree = "<group>"; };
-		B1000014F /* PhosphorIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhosphorIcon.swift; sourceTree = "<group>"; };
-		B1000015F /* ModeButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModeButton.swift; sourceTree = "<group>"; };
-		B1000016F /* ColorConversion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorConversion.swift; sourceTree = "<group>"; };
-		B1000017F /* ColorPickerViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorPickerViews.swift; sourceTree = "<group>"; };
-		B1000018F /* SubmenuItemView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubmenuItemView.swift; sourceTree = "<group>"; };
-		B1000019F /* SecuritySystemMenuItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecuritySystemMenuItem.swift; sourceTree = "<group>"; };
-		B1000020F /* AreaSummaryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AreaSummaryView.swift; sourceTree = "<group>"; };
-		B1000021F /* SmokeAlarmMenuItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmokeAlarmMenuItem.swift; sourceTree = "<group>"; };
-		B1000022F /* RemoteMenuItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteMenuItem.swift; sourceTree = "<group>"; };
 		B1000023F /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		B1000024F /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		B1000025F /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
@@ -326,48 +279,9 @@
 			isa = PBXGroup;
 			children = (
 				A1000020F /* MenuBarPlugin.swift */,
-				B1000001F /* DesignSystem.swift */,
-				B1000002F /* Protocols.swift */,
-				B1000014F /* PhosphorIcon.swift */,
-				B0000001G /* Controls */,
-				B0000002G /* MenuItems */,
 				A1000021F /* Info.plist */,
 			);
 			path = MenuBarPlugin;
-			sourceTree = "<group>";
-		};
-		B0000001G /* Controls */ = {
-			isa = PBXGroup;
-			children = (
-				42792F422F3386C200FFF6F0 /* ModeButtonGroup.swift */,
-				B1000003F /* ModernSlider.swift */,
-				B1000004F /* ToggleSwitch.swift */,
-				B1000015F /* ModeButton.swift */,
-				B1000016F /* ColorConversion.swift */,
-				B1000017F /* ColorPickerViews.swift */,
-			);
-			path = Controls;
-			sourceTree = "<group>";
-		};
-		B0000002G /* MenuItems */ = {
-			isa = PBXGroup;
-			children = (
-				B1000005F /* HighlightingMenuItemView.swift */,
-				B1000018F /* SubmenuItemView.swift */,
-				B1000020F /* AreaSummaryView.swift */,
-				B1000006F /* SwitchMenuItem.swift */,
-				B1000007F /* LightMenuItem.swift */,
-				B1000008F /* BlindMenuItem.swift */,
-				B1000009F /* SensorMenuItem.swift */,
-				B1000010F /* LockMenuItem.swift */,
-				B1000011F /* GarageDoorMenuItem.swift */,
-				B1000012F /* ThermostatMenuItem.swift */,
-				B1000013F /* GroupMenuItem.swift */,
-				B1000019F /* SecuritySystemMenuItem.swift */,
-				B1000021F /* SmokeAlarmMenuItem.swift */,
-				B1000022F /* RemoteMenuItem.swift */,
-			);
-			path = MenuItems;
 			sourceTree = "<group>";
 		};
 		C1000000G /* Server */ = {
@@ -603,31 +517,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				42271B052F1EB6E3000D70CF /* HomeKitBridge.swift in Sources */,
 				A1000020A /* MenuBarPlugin.swift in Sources */,
-				B1000001A /* DesignSystem.swift in Sources */,
-				B1000002A /* Protocols.swift in Sources */,
-				B1000014A /* PhosphorIcon.swift in Sources */,
-				42792F432F3386C200FFF6F0 /* ModeButtonGroup.swift in Sources */,
-				B1000003A /* ModernSlider.swift in Sources */,
-				B1000004A /* ToggleSwitch.swift in Sources */,
-				B1000015A /* ModeButton.swift in Sources */,
-				B1000016A /* ColorConversion.swift in Sources */,
-				B1000017A /* ColorPickerViews.swift in Sources */,
-				B1000005A /* HighlightingMenuItemView.swift in Sources */,
-				B1000006A /* SwitchMenuItem.swift in Sources */,
-				B1000007A /* LightMenuItem.swift in Sources */,
-				B1000008A /* BlindMenuItem.swift in Sources */,
-				B1000009A /* SensorMenuItem.swift in Sources */,
-				B1000010A /* LockMenuItem.swift in Sources */,
-				B1000011A /* GarageDoorMenuItem.swift in Sources */,
-				B1000012A /* ThermostatMenuItem.swift in Sources */,
-				B1000013A /* GroupMenuItem.swift in Sources */,
-				B1000018A /* SubmenuItemView.swift in Sources */,
-				B1000019A /* SecuritySystemMenuItem.swift in Sources */,
-				B1000020A /* AreaSummaryView.swift in Sources */,
-				B1000021A /* SmokeAlarmMenuItem.swift in Sources */,
-				B1000022A /* RemoteMenuItem.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

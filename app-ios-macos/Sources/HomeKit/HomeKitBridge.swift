@@ -81,25 +81,6 @@ final class BridgeLoad {
     }
 }
 
-#if !canImport(HomeKit)
-/// Stub for platforms without HomeKit.
-///
-/// This file is compiled into two targets: the app (SDKROOT iphoneos, so iOS
-/// **and** Mac Catalyst — both have HomeKit) and MenuBarPlugin (SDKROOT macosx,
-/// which does not). The gate is `canImport(HomeKit)` rather than a platform
-/// check because availability of the framework is the actual requirement — a
-/// `targetEnvironment(macCatalyst)` gate happened to work only because it
-/// excluded plain macOS as a side effect, and it also excluded iOS, where the
-/// bridge works perfectly well.
-@MainActor
-class HomeKitBridge: NSObject, ObservableObject {
-    func updateCameraSession(token: String?) {}
-    func attach(webView: WKWebView) {}
-    func detach() {}
-    func handle(method: String?, payload: [String: Any]?, callbackId: String?) {}
-}
-#else
-
 import HomeKit
 #if targetEnvironment(macCatalyst)
 import ServiceManagement
@@ -112,7 +93,6 @@ class HomeKitBridge: NSObject, ObservableObject, HomeKitManagerDelegate {
     private let homeKitManager: HomeKitManager
 
     /// WebView for sending events back to JavaScript.
-    /// Public read access for AppDelegate to use for menu bar control via JS injection.
     public private(set) weak var webView: WKWebView?
 
     /// Pending callbacks waiting for async responses
@@ -1423,20 +1403,6 @@ class HomeKitBridge: NSObject, ObservableObject, HomeKitManagerDelegate {
         }
     }
 
-    // MARK: - Manual Event Push (for menu bar control)
-
-    /// Push a characteristic update event to the WebView.
-    /// Used when we control devices directly and need to notify the UI.
-    public func pushCharacteristicUpdate(accessoryId: String, homeId: String, characteristicType: String, value: Any) {
-        let payload: [String: Any] = [
-            "accessoryId": accessoryId,
-            "characteristicType": characteristicType,
-            "value": value,
-            "homeId": homeId
-        ]
-        pushEvent(type: "characteristic.updated", payload: payload)
-    }
-
     // MARK: - HomeKitManagerDelegate
 
     func characteristicDidUpdate(accessoryId: String, characteristicType: String, value: Any, context: AccessoryEventContext) {
@@ -1453,16 +1419,6 @@ class HomeKitBridge: NSObject, ObservableObject, HomeKitManagerDelegate {
             payload["serviceGroupIds"] = context.serviceGroupIds
         }
         pushEvent(type: "characteristic.updated", payload: payload)
-
-        // Forward to menu bar plugin for real-time updates. Mac-only: the menu
-        // bar surface lives in AppDelegate's macCatalyst block, and there is no
-        // menu bar to update on iPhone. The pushEvent above is the part the web
-        // app consumes, and it runs on both.
-        #if targetEnvironment(macCatalyst)
-        if let appDelegate = UIApplication.shared.delegate as? AppDelegate {
-            appDelegate.forwardCharacteristicUpdate(accessoryId: accessoryId, type: characteristicType, value: value)
-        }
-        #endif
     }
 
     func accessoryReachabilityDidUpdate(accessoryId: String, isReachable: Bool, context: AccessoryEventContext) {
@@ -1478,13 +1434,6 @@ class HomeKitBridge: NSObject, ObservableObject, HomeKitManagerDelegate {
             payload["serviceGroupIds"] = context.serviceGroupIds
         }
         pushEvent(type: "accessory.reachability", payload: payload)
-
-        // Mac-only, for the same reason as characteristicDidUpdate above.
-        #if targetEnvironment(macCatalyst)
-        if let appDelegate = UIApplication.shared.delegate as? AppDelegate {
-            appDelegate.forwardReachabilityUpdate(accessoryId: accessoryId, isReachable: isReachable)
-        }
-        #endif
     }
 
     func homesDidUpdate() {
@@ -1526,5 +1475,3 @@ enum HomeKitBridgeError: LocalizedError {
         }
     }
 }
-
-#endif // canImport(HomeKit)
