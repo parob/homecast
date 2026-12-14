@@ -1,7 +1,7 @@
 {
   "confirm": "ship",
   "platforms": "mac",
-  "notes": "Remove the tinted strip behind the Mac window buttons while keeping the window controls and dashboard header in place.",
-  "requested_at": "2026-12-14T11:59:55Z",
+  "notes": "Simplify the Mac menu to Open Homecast and Quit. Keep the relay status dot and the fix for the tinted window strip.",
+  "requested_at": "2026-12-14T12:09:08Z",
   "requested_by": "Homecast maintainer"
 }

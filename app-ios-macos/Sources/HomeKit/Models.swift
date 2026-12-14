@@ -222,7 +222,7 @@ struct AccessoryModel {
     /// "Front Door Lock" still reports `HMAccessory.name` == "Nuki_19F252BD",
     /// and only its lock_mechanism service knows better. Everything downstream
     /// of this relay — tiles, search, REST and MCP slugs, MQTT topics, Home
-    /// Assistant discovery, the Mac menu bar — reads the accessory name, so
+    /// Assistant discovery — reads the accessory name, so
     /// resolving it here is what stops each of them having to remember to.
     ///
     /// It also goes the other way, which is the trap: a Nest Cam called "Front

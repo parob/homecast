@@ -12,8 +12,7 @@ import UserNotifications
 /// are the same on iPhone and iPad, and the web app reaches all of it through
 /// the `notification.*` methods on the `window.homekit` bridge, which iOS has
 /// too. This file is compiled into the app target only (SDKROOT iphoneos), so
-/// the unconditional `import UIKit` above is safe — unlike HomeKitBridge.swift,
-/// it is not also built into the macOS-SDK MenuBarPlugin.
+/// the unconditional `import UIKit` above is safe.
 @MainActor
 class NotificationManager: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationManager()

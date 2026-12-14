@@ -8,10 +8,6 @@ struct AccessoryEventContext {
     let serviceGroupIds: [String]
 }
 
-extension Notification.Name {
-    static let homeKitDidBecomeReady = Notification.Name("homeKitDidBecomeReady")
-}
-
 /// Delegate to receive characteristic value change notifications
 @MainActor
 protocol HomeKitManagerDelegate: AnyObject {
@@ -2765,9 +2761,6 @@ extension HomeKitManager: HMHomeManagerDelegate {
                     }
                 }
             }
-
-            // Notify menu bar plugin that HomeKit data is now available for preloading
-            NotificationCenter.default.post(name: .homeKitDidBecomeReady, object: nil)
 
             // Notify delegate that homes list changed (for relay → server propagation)
             self.delegate?.homesDidUpdate()

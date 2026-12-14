@@ -285,6 +285,7 @@ for silent handshakes, reconnects, explicit closes and late callbacks.
 | `app-ios-macos/Sources/Server/MQTTDiscovery.swift` | Home Assistant MQTT auto-discovery config generator |
 | `app-ios-macos/Sources/Server/NotificationManager.swift` | Local + remote push notifications |
 | `app-ios-macos/Sources/App/HomecastApp.swift` | SwiftUI app, WKWebView, mode selector |
+| `app-ios-macos/Sources/MenuBarPlugin/MenuBarPlugin.swift` | The AppKit plugin shows relay status on the menu bar icon and offers Open Homecast and Quit. It manages Dock visibility and the camera engine window’s level. Accessory controls live in the main window. |
 | `app-ios-macos/Sources/HomeKit/HomeKitBridge.swift` | JS-to-native HomeKit bridge |
 | `app-ios-macos/Sources/HomeKit/HomeKitManager.swift` | Central HomeKit operations |
 | `app-web/src/server/local-server.ts` | WebSocket request handler |
@@ -559,7 +560,7 @@ plain words otherwise (`pageTitle`), with no actions under it.
 **Sign Out** is in Settings → Account only.
 
 **Hide means hidden everywhere** — left menu, home view, the room's own view, a
-share link, the Mac menu bar. Rooms used to have three hides (menu only, home
+share link. Rooms used to have three hides (menu only, home
 only, both) and accessories two (home view, room view); `lib/room-visibility.ts`
 and `lib/accessory-visibility.ts` now read the **union** of every list a layout
 may carry (`hiddenRoomsOf`, `hiddenAccessoriesOf`) — that read is the migration —
