@@ -1,6 +1,6 @@
 # Homecast Community Edition
 
-Control your Apple HomeKit smart home from any browser, REST API, or AI assistant — running entirely on your Mac with no cloud dependency.
+Control your Apple Home from any browser, AI assistant or script. It runs on your own Mac and needs no Homecast account.
 
 <p>
   <a href="https://github.com/parob/homecast/actions/workflows/ci.yml"><img src="https://github.com/parob/homecast/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -44,14 +44,16 @@ open Homecast.xcodeproj
 
 - **Control from any browser** — open `http://your-mac.local:5656` on your phone or tablet
 - **Found automatically** — the iOS and Android apps list the Macs running Homecast on your network, so there's no address to type
-- **REST API** — `GET /rest/homes`, `GET /rest/accessories`, `POST /rest/state`
+- **REST API** — read and control accessories, scenes, rooms and recorded history
 - **MCP for AI assistants** — connect Claude, ChatGPT, or any MCP client to `/mcp`
-- **Real-time updates** — device state changes appear instantly on all connected clients
-- **Sharing** — share homes, rooms, or accessories via links with optional passcode
-- **Collections** — organize devices into custom groups
-- **Automations** — view and manage HomeKit automations
-- **MQTT** — publish device state to any MQTT broker, with Home Assistant auto-discovery
-- **No cloud, no account** — everything runs locally on your Mac
+- **Real-time updates** — changes to accessories appear on every connected browser and app
+- **Sharing** — share a home, room, accessory or collection with a link, with an optional passcode
+- **Collections** — put accessories and rooms from any home on one page
+- **Automations** — manage your Apple Home automations, or build your own in the visual editor, with schedules, webhooks, conditions, HTTP requests and code
+- **Virtual accessories** — switches, modes, counters, timers and other values for your automations to use
+- **Analytics** — charts of how your accessories change over time, recorded only if you turn it on and kept on your Mac
+- **MQTT** — publish accessory state to any MQTT broker, with Home Assistant auto-discovery
+- **No Homecast account** — your homes are served from your Mac, and what you set up is stored there
 
 ## How It Works
 
@@ -60,7 +62,7 @@ Your Mac (Homecast App)
 ├── HTTP server (port 5656) — web UI + REST API + MCP
 ├── WebSocket server (port 5657) — real-time updates
 ├── WKWebView — bundled web app with HomeKit bridge
-└── HomeKit Framework — your smart home devices
+└── HomeKit Framework — your accessories
 
 Other devices connect to your Mac's IP:
   Phone browser  → http://your-mac.local:5656
@@ -71,7 +73,7 @@ Other devices connect to your Mac's IP:
 ## API
 
 ```bash
-# Get device state
+# Get the state of your accessories
 curl http://your-mac.local:5656/rest/state
 
 # Turn on a light (use slug keys from state response)
@@ -89,7 +91,16 @@ curl -X POST http://your-mac.local:5656/rest/scene \
 
 Point your MCP client at `http://your-mac.local:5656/mcp`.
 
-Available tools: `get_state`, `set_state`, `run_scene`
+| To | Tools |
+|----|-------|
+| Read and control accessories | `get_state`, `set_state` |
+| Read recorded history | `get_history`, `query_history` |
+| Run and edit scenes | `run_scene`, `create_scene`, `update_scene`, `delete_scene` |
+| Manage Apple Home automations | `get_automations`, `create_automation`, `update_automation`, `delete_automation` |
+| Manage Homecast automations | `get_hc_automations`, `create_hc_automation`, `update_hc_automation`, `delete_hc_automation`, `run_hc_automation`, `get_hc_automation_runs`, `get_hc_automation_versions`, `restore_hc_automation_version` |
+| Manage virtual accessories | `create_virtual_accessory`, `update_virtual_accessory`, `delete_virtual_accessory` |
+
+See [Connect an AI assistant](https://docs.homecast.cloud/guides/ai-assistant) for setup.
 
 ## Remote Access
 
