@@ -291,6 +291,7 @@ for silent handshakes, reconnects, explicit closes and late callbacks.
 | `app-web/src/server/local-server.ts` | WebSocket request handler |
 | `app-web/src/server/local-graphql.ts` | GraphQL resolver (IndexedDB-backed) |
 | `app-web/src/server/local-db.ts` | IndexedDB persistence layer |
+| `app-web/src/server/local-access.ts` | **The** Community permission check: who is asking (account, app, `hc_` token) and which homes and changes they get. GraphQL, REST, MCP and WS all go through it; a new action or operation must be classified there |
 | `app-web/src/server/local-auth.ts` | Local authentication (PBKDF2 + JWT) |
 | `app-web/src/server/local-rest.ts` | REST API endpoints |
 | `app-web/src/server/local-mcp.ts` | MCP endpoint (tool defs for both automation engines) |
