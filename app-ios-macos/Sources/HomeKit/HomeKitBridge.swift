@@ -684,7 +684,8 @@ class HomeKitBridge: NSObject, ObservableObject, HomeKitManagerDelegate {
                 "isPrimary": home.isPrimary,
                 "roomCount": home.roomCount,
                 "accessoryCount": home.accessoryCount,
-                "isAdmin": home.isAdmin
+                "isAdmin": home.isAdmin,
+                "homeHub": home.homeHub
             ]
         }
     }
