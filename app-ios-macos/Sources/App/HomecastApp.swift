@@ -1793,11 +1793,12 @@ struct WebViewContainer: UIViewRepresentable {
                 });
             };
 
-            // Helper to broadcast a message to all clients
-            window.__localserver_broadcast = function(message) {
+            // Helper to broadcast a message to all clients, or only to those listed
+            window.__localserver_broadcast = function(message, clientIds) {
                 webkit.messageHandlers.localServer.postMessage({
                     action: 'broadcast',
-                    message: typeof message === 'string' ? message : JSON.stringify(message)
+                    message: typeof message === 'string' ? message : JSON.stringify(message),
+                    clientIds: Array.isArray(clientIds) ? clientIds : null
                 });
             };
 

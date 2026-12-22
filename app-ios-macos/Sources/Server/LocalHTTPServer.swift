@@ -295,6 +295,13 @@ class LocalHTTPServer {
         let wsParams = NWParameters(tls: nil)
         let wsOptions = NWProtocolWebSocket.Options()
         wsOptions.autoReplyPing = true
+        wsOptions.setClientRequestHandler(queue) { [weak self] _, headers in
+            func value(_ name: String) -> String? {
+                headers.first { $0.name.lowercased() == name }?.value
+            }
+            let refused = self?.refusesOrigin(value("origin"), host: value("host")) ?? false
+            return NWProtocolWebSocket.Response(status: refused ? .reject : .accept, subprotocol: nil)
+        }
         wsParams.defaultProtocolStack.applicationProtocols.insert(wsOptions, at: 0)
         wsParams.allowLocalEndpointReuse = true
 
@@ -642,6 +649,50 @@ class LocalHTTPServer {
         return 0
     }
 
+    // MARK: - Which websites may call this relay
+
+    /// Whether to turn away a request because of the website it came from.
+    ///
+    /// Only while sign-in is off. Then every request is allowed to do
+    /// everything, and any website open in a browser on this network could send
+    /// one. With sign-in on, a website holds no sign-in to send. Requests that
+    /// are not from a web page carry no origin and are not affected.
+    private func refusesOrigin(_ origin: String?, host: String?) -> Bool {
+        guard advertisedAuthEnabled != true, let origin = origin else { return false }
+        return !Self.isTrustedOrigin(origin, host: host)
+    }
+
+    /// The relay's own pages, Homecast's, and anything else on this network.
+    static func isTrustedOrigin(_ origin: String, host: String?) -> Bool {
+        guard let url = URLComponents(string: origin), let scheme = url.scheme?.lowercased(),
+              let name = url.host?.lowercased(), !name.isEmpty else { return false }
+        // The Android, Windows and Linux apps.
+        if scheme == "tauri" || name == "tauri.localhost" { return true }
+        guard scheme == "http" || scheme == "https" else { return false }
+        if name == "homecast.cloud" || name.hasSuffix(".homecast.cloud") { return scheme == "https" }
+        // The same address the page itself was opened on, whatever that is.
+        if let host = host, let own = URLComponents(string: "http://\(host)")?.host?.lowercased(), own == name {
+            return true
+        }
+        return isLocalName(name)
+    }
+
+    /// A name or address that only means something on a private network.
+    private static func isLocalName(_ name: String) -> Bool {
+        let bare = name.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        if let v4 = IPv4Address(bare) {
+            let b = [UInt8](v4.rawValue)
+            return b[0] == 127 || b[0] == 10 || (b[0] == 192 && b[1] == 168)
+                || (b[0] == 172 && (16...31).contains(b[1])) || (b[0] == 169 && b[1] == 254)
+                || (b[0] == 100 && (64...127).contains(b[1]))
+        }
+        if let v6 = IPv6Address(bare) {
+            let b = [UInt8](v6.rawValue)
+            return v6 == .loopback || (b[0] & 0xFE) == 0xFC || (b[0] == 0xFE && (b[1] & 0xC0) == 0x80)
+        }
+        return !bare.contains(".") || bare.hasSuffix(".local") || bare.hasSuffix(".localhost")
+    }
+
     // MARK: - HTTP Request Parsing & Routing
 
     private func handleHTTPRequest(_ request: String, rawData: Data, on connection: NWConnection) {
@@ -683,6 +734,11 @@ class LocalHTTPServer {
                 userAgent: headers["user-agent"],
                 endpoint: connection.endpoint
             )
+        }
+
+        if refusesOrigin(headers["origin"], host: headers["host"]) {
+            sendResponse(on: connection, status: 403, body: "This website may not use this relay")
+            return
         }
 
         // Handle CORS preflight
@@ -1060,10 +1116,10 @@ class LocalHTTPServer {
     ///
     /// Called from the main thread by the WKWebView bridge; hops to `queue`,
     /// which owns `wsClients`.
-    func broadcastToWSClients(_ text: String) {
+    func broadcastToWSClients(_ text: String, only clientIds: Set<String>? = nil) {
         onQueue { [weak self] in
             guard let self = self else { return }
-            for (_, connection) in self.wsClients {
+            for (clientId, connection) in self.wsClients where clientIds?.contains(clientId) ?? true {
                 self.sendWSMessage(text, on: connection)
             }
         }
@@ -1234,6 +1290,7 @@ class LocalHTTPServer {
         case 302: statusText = "Found"
         case 400: statusText = "Bad Request"
         case 401: statusText = "Unauthorized"
+        case 403: statusText = "Forbidden"
         case 404: statusText = "Not Found"
         case 405: statusText = "Method Not Allowed"
         case 500: statusText = "Internal Server Error"

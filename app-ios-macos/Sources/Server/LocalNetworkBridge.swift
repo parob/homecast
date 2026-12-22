@@ -203,9 +203,10 @@ class LocalNetworkBridge: NSObject, WKScriptMessageHandler {
             server?.sendToWSClient(clientId: clientId, message: message)
 
         case "broadcast":
-            // Broadcast to all connected WebSocket clients
+            // Broadcast to the connected WebSocket clients: those listed, or all
+            // of them when the page sends no list. MQTT below always gets it.
             guard let message = body["message"] as? String else { return }
-            server?.broadcastToWSClients(message)
+            server?.broadcastToWSClients(message, only: (body["clientIds"] as? [String]).map(Set.init))
 
             // Forward to MQTT bridge for publishing to MQTT topics
             if let mqttBridge = mqttBridge,
