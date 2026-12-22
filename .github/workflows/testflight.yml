@@ -216,6 +216,8 @@ jobs:
           cd app-web && npm ci && npm run build && cd ..
           rm -rf app-ios-macos/Resources/web-dist
           cp -r app-web/dist app-ios-macos/Resources/web-dist
+          # As scripts/bundle-web-app.sh does: 26 MB this bundle never asks for.
+          find app-ios-macos/Resources/web-dist/backgrounds -name '*.png' -delete
 
       - name: Select the newest Xcode
         run: |

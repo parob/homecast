@@ -19,6 +19,10 @@ echo "[bundle-web-app] Copying dist/ to Resources/web-dist/..."
 rm -rf "$DEST_DIR"
 cp -r "$WEB_APP_DIR/dist" "$DEST_DIR"
 
+# The .png wallpapers stay on the website only for clients on an old bundle.
+# This bundle asks for the .webp ones, and the .png copies are 26 MB.
+find "$DEST_DIR/backgrounds" -name '*.png' -delete
+
 # Finder junk, at every depth — the old rm only caught the top-level one.
 find "$DEST_DIR" -name '.DS_Store' -delete
 
