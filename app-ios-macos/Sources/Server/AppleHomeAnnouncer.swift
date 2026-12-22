@@ -168,13 +168,7 @@ enum AppleHomeAccessorySetup {
 enum AppleHomeReadiness {
     /// What the home can be matched by: the names of everything in it.
     static func check(home: HMHome?, seconds: TimeInterval = 2.5, completion: @escaping ([String: Any]) -> Void) {
-        let hub: String
-        switch home?.homeHubState {
-        case .connected?: hub = "connected"
-        case .disconnected?: hub = "disconnected"
-        case .notAvailable?: hub = "none"
-        default: hub = "unknown"
-        }
+        let hub = home?.homeHub ?? "unknown"
         let names = Set((home?.accessories ?? []).map { $0.name.lowercased() })
         let queue = DispatchQueue(label: "cloud.homecast.apple-home-readiness")
 

@@ -53,6 +53,19 @@ enum JSONValue {
 
 // MARK: - Home Model
 
+extension HMHome {
+    /// `connected`, `disconnected` or `none`; `unknown` for a state Apple adds
+    /// later, so nothing downstream mistakes one for a missing hub.
+    var homeHub: String {
+        switch homeHubState {
+        case .connected: return "connected"
+        case .disconnected: return "disconnected"
+        case .notAvailable: return "none"
+        @unknown default: return "unknown"
+        }
+    }
+}
+
 struct HomeModel: Codable {
     let id: String
     let name: String
@@ -62,6 +75,9 @@ struct HomeModel: Codable {
     /// Whether this Mac's Apple ID can edit the home in Apple Home
     /// ("Add & Edit Accessories") — required for automation create/edit.
     let isAdmin: Bool
+    /// The home's hub (an Apple TV or HomePod) as Apple reports it to this
+    /// Apple ID. See `HMHome.homeHub`.
+    let homeHub: String
     /// This Mac's HomeKit member identity within the home. A home's
     /// uniqueIdentifier FLIP-FLOPS between two deterministic UUIDv5 values;
     /// the working theory is that homed switches between two member contexts.
@@ -77,6 +93,7 @@ struct HomeModel: Codable {
         self.roomCount = home.rooms.count
         self.accessoryCount = home.listedAccessories.count
         self.isAdmin = home.homeAccessControl(for: home.currentUser).isAdministrator
+        self.homeHub = home.homeHub
         self.currentUserId = home.currentUser.uniqueIdentifier.uuidString
     }
 
@@ -88,6 +105,7 @@ struct HomeModel: Codable {
             "roomCount": .int(roomCount),
             "accessoryCount": .int(accessoryCount),
             "isAdmin": .bool(isAdmin),
+            "homeHub": .string(homeHub),
             "currentUserId": .string(currentUserId)
         ])
     }
