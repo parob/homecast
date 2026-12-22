@@ -2593,6 +2593,7 @@ class HomeKitManager: NSObject, ObservableObject {
 
         var ops: [WriteOp] = []
         var notFound: [String] = []
+        var refused: [String] = []
 
         for (roomKey, accessories) in state {
             if roomKey == "scenes" || roomKey == "groups" {
@@ -2606,7 +2607,13 @@ class HomeKitManager: NSObject, ObservableObject {
                     for (prop, value) in properties {
                         if prop == "type" || prop == "_settable" { continue }
                         let charType = CharacteristicMapper.fromSimpleName(prop)
-                        let convertedValue = CharacteristicMapper.convertSimpleValue(value, forProperty: prop)
+                        let convertedValue: Any
+                        do {
+                            convertedValue = try CharacteristicMapper.convertSimpleValue(value, forProperty: prop)
+                        } catch {
+                            refused.append("\(fullKey).\(prop): \(error.localizedDescription)")
+                            continue
+                        }
                         print("[HomeKit] 📝 setState: \(fullKey).\(prop) = \(value) -> \(charType)=\(convertedValue)")
                         ops.append(WriteOp(label: "\(fullKey).\(prop)", accessoryId: accessory.uniqueIdentifier.uuidString, charType: charType, value: convertedValue, simpleName: prop))
                     }
@@ -2614,7 +2621,13 @@ class HomeKitManager: NSObject, ObservableObject {
                     for (prop, value) in properties {
                         if prop == "type" || prop == "_settable" { continue }
                         let charType = CharacteristicMapper.fromSimpleName(prop)
-                        let convertedValue = CharacteristicMapper.convertSimpleValue(value, forProperty: prop)
+                        let convertedValue: Any
+                        do {
+                            convertedValue = try CharacteristicMapper.convertSimpleValue(value, forProperty: prop)
+                        } catch {
+                            refused.append("\(fullKey).\(prop): \(error.localizedDescription)")
+                            continue
+                        }
                         print("[HomeKit] 📝 setState (group): \(fullKey).\(prop) = \(value) -> \(charType)=\(convertedValue)")
                         ops.append(WriteOp(label: "\(fullKey).\(prop)", groupId: group.uniqueIdentifier.uuidString, charType: charType, value: convertedValue, homeId: homeId, simpleName: prop))
                     }
@@ -2650,7 +2663,7 @@ class HomeKitManager: NSObject, ObservableObject {
         }
 
         let okCount = results.filter { $0.0 }.count
-        let failed = notFound + results.compactMap { $0.1 }
+        let failed = notFound + refused + results.compactMap { $0.1 }
 
         // Build list of successful changes with resolved UUIDs and HomeKit characteristic types
         var changes: [StateSetChange] = []

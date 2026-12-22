@@ -492,7 +492,9 @@ class MQTTBridge: NSObject, WKScriptMessageHandler {
                   let homeId = accessoryHomeMap[accessoryId],
                   let simpleName = CharacteristicMapper.simpleNameForType(charType) else { return }
 
-            let state: [String: Any] = [simpleName: payload["value"] ?? NSNull()]
+            let state: [String: Any] = [
+                simpleName: CharacteristicMapper.publishValue(payload["value"] ?? NSNull(), forProperty: simpleName),
+            ]
             guard let data = try? JSONSerialization.data(withJSONObject: state),
                   let json = String(data: data, encoding: .utf8) else { return }
 
@@ -576,7 +578,7 @@ class MQTTBridge: NSObject, WKScriptMessageHandler {
                     for char in chars {
                         guard let charType = char["characteristicType"] as? String,
                               let simpleName = CharacteristicMapper.simpleNameForType(charType) else { continue }
-                        state[simpleName] = char["value"] ?? NSNull()
+                        state[simpleName] = CharacteristicMapper.publishValue(char["value"] ?? NSNull(), forProperty: simpleName)
                     }
                 }
             }
@@ -626,6 +628,13 @@ class MQTTBridge: NSObject, WKScriptMessageHandler {
                 ]
                 for (src, dst) in [("minValue", "min"), ("maxValue", "max"), ("stepValue", "step"), ("validValues", "valid")] {
                     if let v = char[src], !(v is NSNull) { meta[dst] = v }
+                }
+                if let words = CharacteristicMapper.doorWords[simpleName] {
+                    // The state topic says a door in words, so its bounds mean nothing here.
+                    let valid = (meta["valid"] as? [Any])?.map {
+                        CharacteristicMapper.publishValue($0, forProperty: simpleName)
+                    }
+                    meta = ["service": serviceType, "writable": meta["writable"] ?? false, "valid": valid ?? words]
                 }
                 keys[simpleName] = meta
             }
@@ -726,6 +735,15 @@ class MQTTBridge: NSObject, WKScriptMessageHandler {
             guard let charType = CharacteristicMapper.typeForSimpleName(simpleName) else {
                 NSLog("[MQTTBridge] Unknown characteristic: %@", simpleName)
                 continue
+            }
+            var value = value
+            if CharacteristicMapper.doorWords[simpleName.lowercased()] != nil {
+                do {
+                    value = try CharacteristicMapper.convertSimpleValue(value, forProperty: simpleName)
+                } catch {
+                    NSLog("[MQTTBridge] Set refused: %@", error.localizedDescription)
+                    continue
+                }
             }
 
             let dedupKey = "\(accessoryId):\(charType)"

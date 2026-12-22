@@ -137,17 +137,28 @@ struct MQTTDiscovery {
             config["state_locked"] = "1"
             config["state_unlocked"] = "0"
 
+        case "cover" where friendlyServiceType == "garage_door":
+            // Open or closed, with no position in between. A garage door is
+            // published and set in words; see CharacteristicMapper.doorWords.
+            config["device_class"] = "garage"
+            config["command_topic"] = "\(topicPrefix)/\(topicPath)/set"
+            config["value_template"] = "{{ value_json.door_state }}"
+            config["payload_open"] = "{\"door_target\":\"open\"}"
+            config["payload_close"] = "{\"door_target\":\"closed\"}"
+            config["payload_stop"] = NSNull()  // HomeKit cannot stop a door part way
+            config["state_open"] = "open"
+            config["state_closed"] = "closed"
+            config["state_opening"] = "opening"
+            config["state_closing"] = "closing"
+            config["state_stopped"] = "stopped"
+
         case "cover":
             config["command_topic"] = "\(topicPrefix)/\(topicPath)/set"
             config["position_topic"] = "\(topicPrefix)/\(topicPath)"
             config["set_position_topic"] = "\(topicPrefix)/\(topicPath)/set"
             config["position_template"] = "{{ value_json.position }}"
             config["set_position_template"] = "{\"target\":{{ position }}}"
-            if friendlyServiceType == "garage_door" {
-                config["device_class"] = "garage"
-            } else {
-                config["device_class"] = "blind"
-            }
+            config["device_class"] = "blind"
 
         case "climate":
             config["temperature_command_topic"] = "\(topicPrefix)/\(topicPath)/set"
@@ -234,6 +245,11 @@ struct MQTTDiscovery {
             "camera_rtp_stream_management", "camera_control",
             "camera_operating_mode",
         ]
+
+        // An opener often has a light or a sensor of its own, listed first.
+        if let garage = services.first(where: { ($0["serviceType"] as? String)?.lowercased() == "garage_door" }) {
+            return garage
+        }
 
         for service in services {
             guard let type = service["serviceType"] as? String else { continue }
