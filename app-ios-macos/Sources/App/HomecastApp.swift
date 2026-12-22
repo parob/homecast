@@ -2312,7 +2312,9 @@ struct WebViewContainer: UIViewRepresentable {
         /// Lateness worth reporting. Below this is ordinary scheduling jitter.
         private static let stallReportThreshold: TimeInterval = 3.0
         private var stallTimer: Timer?
-        private var lastStallTick: Date?
+        /// Time awake, not the time of day: a Mac back from a night's sleep has
+        /// not stalled for the night.
+        private var lastStallTick: TimeInterval?
         private(set) var worstStallSeconds: TimeInterval = 0
         private var lastStallAt: Date?
         private var lastStallDuration: TimeInterval = 0
@@ -2330,16 +2332,17 @@ struct WebViewContainer: UIViewRepresentable {
         }
 
         private func startStallDetector() {
-            lastStallTick = Date()
+            lastStallTick = ProcessInfo.processInfo.systemUptime
             stallTimer?.invalidate()
             stallTimer = Timer.scheduledTimer(withTimeInterval: Coordinator.stallTickSeconds,
                                               repeats: true) { [weak self] _ in
                 guard let self = self else { return }
                 let now = Date()
-                defer { self.lastStallTick = now }
+                let awake = ProcessInfo.processInfo.systemUptime
+                defer { self.lastStallTick = awake }
                 guard let last = self.lastStallTick else { return }
 
-                let late = now.timeIntervalSince(last) - Coordinator.stallTickSeconds
+                let late = awake - last - Coordinator.stallTickSeconds
                 guard late >= Coordinator.stallReportThreshold else { return }
 
                 self.worstStallSeconds = max(self.worstStallSeconds, late)
