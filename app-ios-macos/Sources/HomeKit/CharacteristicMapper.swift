@@ -303,6 +303,10 @@ enum CharacteristicMapper {
         "alarm_state": HMCharacteristicTypeCurrentSecuritySystemState,
         "alarm_target": HMCharacteristicTypeTargetSecuritySystemState,
 
+        // Garage door
+        "door_state": HMCharacteristicTypeCurrentDoorState,
+        "door_target": HMCharacteristicTypeTargetDoorState,
+
         // Sensors
         "motion": HMCharacteristicTypeMotionDetected,
         "contact": HMCharacteristicTypeContactState,
@@ -468,9 +472,36 @@ enum CharacteristicMapper {
         "auto": 0, "heat": 1, "cool": 2
     ]
 
-    /// Convert a simplified value to HomeKit value based on property name
-    static func convertSimpleValue(_ value: Any, forProperty prop: String) -> Any {
+    /// A garage door's states in words, by HomeKit's number. 0 is OPEN, the
+    /// other way round from a blind, so a door is never published or set as a
+    /// bare number. Mirrors `garage.py` in the cloud server.
+    static let doorWords: [String: [String]] = [
+        "door_state": ["open", "closed", "opening", "closing", "stopped"],
+        "door_target": ["open", "closed"],
+    ]
+
+    /// A characteristic's value as an MQTT state topic carries it: HomeKit's
+    /// own, except a garage door, which is a word.
+    static func publishValue(_ value: Any, forProperty prop: String) -> Any {
+        guard let words = doorWords[prop], !(value is String),
+              let number = toInt(value), words.indices.contains(number) else { return value }
+        return words[number]
+    }
+
+    /// Convert a simplified value to HomeKit value based on property name.
+    /// Throws for a garage door asked for in anything but the two words: `false`
+    /// or 0 is no answer to whether it should open.
+    static func convertSimpleValue(_ value: Any, forProperty prop: String) throws -> Any {
         let propLower = prop.lowercased()
+
+        // door_target: "open" -> 0, "closed" -> 1
+        if propLower == "door_target", let words = doorWords[propLower] {
+            guard let str = value as? String,
+                  let intVal = words.firstIndex(of: str.trimmingCharacters(in: .whitespaces).lowercased()) else {
+                throw ConversionError.invalidValue("Invalid door_target value: \"\(value)\" (use open/closed)")
+            }
+            return intVal
+        }
 
         // alarm_target: "away" -> 1
         if propLower == "alarm_target" {
