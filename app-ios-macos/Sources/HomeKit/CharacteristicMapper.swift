@@ -132,6 +132,8 @@ enum CharacteristicMapper {
         "air_quality": "00000095-0000-1000-8000-0026BB765291",
         "leak_detected": "00000070-0000-1000-8000-0026BB765291",
         "current_door_state": "0000000E-0000-1000-8000-0026BB765291",
+        // A garage door is driven through this one: 0 opens it, 1 closes it.
+        "target_door_state": "00000032-0000-1000-8000-0026BB765291",
         "carbon_monoxide_level": "00000090-0000-1000-8000-0026BB765291",
         "carbon_monoxide_peak_level": "00000091-0000-1000-8000-0026BB765291",
         "carbon_dioxide_level": "00000093-0000-1000-8000-0026BB765291",
